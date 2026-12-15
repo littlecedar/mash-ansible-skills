@@ -2,12 +2,12 @@
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "littlecedar-skills",
   "owner": { "name": "littlecedar" },
-  "metadata": { "description": "littlecedar agent skills", "version": "2.0.0" },
+  "metadata": { "description": "littlecedar agent skills", "version": "2.0.1" },
   "plugins": [
     {
       "name": "mash-ansible-skills",
       "source": "./",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "description": "Create, review and debug MASH playbook components and MASH-style Ansible roles.",
       "category": "development",
       "homepage": "https://github.com/littlecedar/mash-ansible-skills",

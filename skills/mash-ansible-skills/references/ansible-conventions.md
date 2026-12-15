@@ -98,4 +98,4 @@ The hook runner is prek, not pre-commit, pinned in `mise.toml` and invoked throu
 | `check-components-user-variables` | `components/*/wiring.yml`, `components/*/with/*.yml` | the playbook setting a user-owned variable |
 | `test-optimize`, `test-install-roles`, `test-ansible-python` | their own paths | the generator, the role installer and the Ansible interpreter wrapper |
 
-Two consequences: component YAML gets no ansible-lint coverage, so `bin/optimize.py --check` plus the Jinja hook are the whole static gate there; and because link-fragment checking is disabled for Markdown, a moved heading leaves links broken with nothing reporting it — check anchors by hand after moving a section.
+Two consequences: component YAML gets no ansible-lint coverage, so `check-components` (`bin/optimize.py --check`), `check-components-jinja` and `check-components-user-variables` are the whole static gate there, with `update-supported-services` only regenerating the tables rather than checking anything; and because link-fragment checking is disabled for Markdown, a moved heading leaves links broken with nothing reporting it — check anchors by hand after moving a section.

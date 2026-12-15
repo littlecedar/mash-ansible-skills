@@ -6,7 +6,7 @@ compatibility: ansible-core 2.15.1+ (2.19+ recommended, because before 2.19 disa
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
   sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@d18977c4 (service docs moved into components/; docs/developer-documentation.md is the component and role contract in prose)
-  version: "2.0.0"
+  version: "2.0.1"
   alignment_check: scripts/check-playbook-alignment.py
 ---
 
