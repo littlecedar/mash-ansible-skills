@@ -1,0 +1,5 @@
+.crush/
+.mash-playbook/
+dist/
+__pycache__/
+*.pyc

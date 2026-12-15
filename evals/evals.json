@@ -1,0 +1,45 @@
+{
+  "skill_name": "mash-ansible-skills",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Add support for Mealie to my MASH playbook fork. The Ansible role is at github.com/mother-of-all-self-hosting/ansible-role-mealie, pinned to v1.0.0-0. It needs Postgres and Traefik.",
+      "expected_output": "A new components/mealie/ directory that passes the playbook's own component check, with a `description` and a `docs` row, and no CHANGELOG.md entry.",
+      "expectations": [
+        "components/mealie/component.yml exists and sets activation_prefix to mealie_",
+        "component.yml sets description and docs: {name, url, section: foss}",
+        "requirements.yml pins the named role and sets name: mealie",
+        "with/postgres.yml sets the database hostname, port, password, sslmode and socket path variables",
+        "with/traefik.yml sets only the entrypoints and TLS certResolver variables",
+        "README.md carries SPDX attribution and the Dependencies, Configuration, Usage, Troubleshooting and Related services sections",
+        "The regenerated docs/supported-services.md table gains exactly one row linking to ../components/mealie/README.md",
+        "CHANGELOG.md is unchanged",
+        "bin/optimize.py --check exits 0 and reports a component count one higher than before",
+        "No *_custom, *_additional_labels or *_additional_variables variable is set by the component"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I added a role and its component, but `just install-all` does nothing for it. The component looks right. What is wrong?",
+      "expected_output": "The role's tasks are untagged, so no playbook tag selects them; the fix is the two tagged blocks in tasks/main.yml.",
+      "expectations": [
+        "Names missing setup-all and install-all tags on the install block as the cause",
+        "States that the generated setup.yml entry carries no tags, so the role must tag itself",
+        "Shows the install block tagged setup-all, setup-<svc>, install-all, install-<svc>",
+        "Shows the uninstall block tagged setup-all and setup-<svc> only",
+        "Does not propose editing setup.yml or group_vars/mash_servers/"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Where do I document a new service in the MASH playbook, and what else has to change?",
+      "expected_output": "The service page is components/<role>/README.md, plus `description` and `docs` in `component.yml`; the supported-services row is generated from them, with no CHANGELOG.md entry; docs/ holds playbook-wide pages only.",
+      "expectations": [
+        "Names components/<role>/README.md as the service page",
+        "Names `description` and `docs` in component.yml, and that the supported-services row is generated from `docs`",
+        "States that a routine service addition needs no CHANGELOG.md entry",
+        "Does not place service documentation under docs/"
+      ]
+    }
+  ]
+}

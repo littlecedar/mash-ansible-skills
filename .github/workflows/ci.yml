@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * *"          # daily drift
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MASH_PLAYBOOK_REPOSITORY: mother-of-all-self-hosting/mash-playbook
+  # must equal SKILL.md metadata.sources
+  MASH_PLAYBOOK_REF: d18977c4789a6a723d3b4a9429819bbdfabb615a
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MASH_PLAYBOOK_REPOSITORY }}
+          ref: ${{ env.MASH_PLAYBOOK_REF }}
+          path: .mash-playbook
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: python -m py_compile scripts/check-repo.py skills/mash-ansible-skills/scripts/check-playbook-alignment.py
+      - run: python scripts/check-repo.py --playbook-ref "$MASH_PLAYBOOK_REF"
+      - run: python skills/mash-ansible-skills/scripts/check-playbook-alignment.py .mash-playbook
+
+  drift:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MASH_PLAYBOOK_REPOSITORY }}
+          path: .mash-playbook
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - run: python skills/mash-ansible-skills/scripts/check-playbook-alignment.py .mash-playbook
+
+  release:
+    needs: gate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - name: Tag mirrors metadata.version
+        run: |
+          set -euo pipefail
+          v=$(python scripts/check-repo.py --print-version)
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $v"; exit 1; }
+      - name: Package skill directory as archive root
+        run: |
+          set -euo pipefail
+          mkdir -p dist/mash-ansible-skills
+          cp -r skills/mash-ansible-skills/. dist/mash-ansible-skills/
+          cp LICENSE dist/mash-ansible-skills/
+          tar -czf dist/mash-ansible-skills.tar.gz -C dist mash-ansible-skills
+          (cd dist && sha256sum mash-ansible-skills.tar.gz > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "mash-ansible-skills $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/mash-ansible-skills.tar.gz dist/SHA256SUMS --clobber
