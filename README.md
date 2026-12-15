@@ -48,7 +48,7 @@ The skill ships against one upstream commit, named in `metadata.sources` as `mas
 ## Local checks
 
 ```sh
-uv run --no-project --with pyyaml python scripts/check-repo.py --playbook-ref d18977c4789a6a723d3b4a9429819bbdfabb615a
+uv run --no-project --with pyyaml python scripts/check-repo.py --playbook-ref 6191c4895cba2bc872f44bc80149acec77536f61
 uv run --no-project --with pyyaml python skills/mash-ansible-skills/scripts/check-playbook-alignment.py /path/to/mash-playbook
 python -m py_compile scripts/check-repo.py skills/mash-ansible-skills/scripts/check-playbook-alignment.py
 ```

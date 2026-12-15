@@ -26,6 +26,7 @@ Expected by convention — what every recent MASH role has, and what a new one s
 
 ```txt
 docs/configuring-<service>.md
+tasks/util/determine_container_staleness.yml
 templates/env.j2
 templates/labels.j2
 .ansible-lint
@@ -42,14 +43,27 @@ Optional, role-specific: `molecule/` (with `molecule/shared/` for reused converg
 
 Two things that do not belong: `meta/argument_specs.yml` (no MASH role has one) and role-side `requirements.yml` (the base roles are pulled in by the playbook, not by the role).
 
+## License and REUSE
+
+For new original role code, default to the SPDX identifier `AGPL-3.0-or-later` (AGPLv3-or-later) unless the project owner specifies another license. Follow the Free Software Foundation Europe's (FSFE's) REUSE Specification: add accurate `SPDX-FileCopyrightText` and `SPDX-License-Identifier` headers to copyrightable files, include the corresponding license text under `LICENSES/` (for example, `LICENSES/AGPL-3.0-or-later.txt`), and add `REUSE.toml` annotations for files that cannot carry headers or are generated. Set `meta/main.yml`'s `galaxy_info.license` to the same SPDX identifier. Run the configured `reuse` hook or `reuse lint` before publishing.
+
+Do not overwrite existing copyright/license notices or relicense copied third-party files as AGPL by default. Preserve their applicable notices and record each file's actual license in its SPDX metadata or `REUSE.toml` annotations; check compatibility before including it in the role.
+
+## Git hooks and linting
+
+Pin `prek` in the role's `mise.toml` and define the formatting, license, and lint checks in `.pre-commit-config.yaml`. Configure `default_install_hook_types: [pre-commit]` (additional hook types are optional), and ensure the checks intended to protect commits are eligible for the `pre-commit` stage. `default_install_hook_types` controls which Git shims are installed; it does not change a hook's `stages`. Do not copy a pre-push-only configuration: a pre-push shim or hook stage does not protect commits.
+
+Use the role's mise-backed install recipe (the reference roles call it `just prek-install-git-pre-commit-hook`) so Git invokes the pinned `prek` through mise. Before submitting, run `just prek-run-on-all` and resolve every failure; this checks all files and catches problems that the staged-file hook may not see. `.pre-commit-config.yaml` is the source of truth for the hooks actually run; include REUSE and `ansible-lint` with `profile: production`, plus the role's configured formatting and documentation checks. A successful role hook run is required even if a playbook-level check also passes.
+
 ## tasks/
 
 | File | Responsibility |
 | --- | --- |
 | `main.yml` | the enable/disable switch and the tags; includes validation plus install, or uninstall. Does no work itself |
 | `validate_config.yml` | fails fast on missing or invalid user configuration, before anything touches the host; also reports renamed variables |
-| `install.yml` | directories, support files (`env`, labels), image pull or build, container network, systemd unit, then the `<svc>_restart_necessary` fact |
-| `uninstall.yml` | stops and disables units, removes them, optionally deletes the network and the base path, and prints a runtime message |
+| `install.yml` | directories, support files (`env`, labels), dual-method image pull or self-build, dual-method container network, systemd unit, staleness check, then the `<svc>_restart_necessary` fact |
+| `util/determine_container_staleness.yml` | inspects the running container (`no_log: true`, `check_mode: false`) and sets `<svc>_container_stale` when the running image ID differs or `env`/`labels`/`.service` `mtime` is newer than the container creation timestamp |
+| `uninstall.yml` | stops and disables units via `ansible.builtin.service`, removes them, optionally deletes the network and the base path |
 
 `main.yml` is two tagged blocks, and the tags are what make every `just` recipe reach the role:
 
@@ -75,6 +89,156 @@ The uninstall block deliberately omits `install-all` and `install-<svc>`: an ins
 
 A multi-unit role keeps the same two blocks and loops inside `install.yml` and `uninstall.yml`, with per-unit variable families and one unit template each.
 
+### `tasks/install.yml` skeleton
+
+Every step that can change container inputs registers its result so `<svc>_restart_necessary` catches it. Both the `ansible-module` and `command` branches are required for image pull and network creation:
+
+```yaml
+- name: Ensure <svc> paths exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+    owner: "{{ <svc>_uid }}"
+    group: "{{ <svc>_gid }}"
+  loop:
+    - "{{ <svc>_base_path }}"
+    - "{{ <svc>_data_path }}"
+
+- name: Ensure <svc> support files installed
+  ansible.builtin.template:
+    src: "{{ role_path }}/templates/{{ item }}.j2"
+    dest: "{{ <svc>_base_path }}/{{ item }}"
+    mode: "0640"
+    owner: "{{ <svc>_uid }}"
+    group: "{{ <svc>_gid }}"
+  loop:
+    - env
+    - labels
+  register: <svc>_support_files_result
+
+- name: Run if self-building of <svc> container image is not enabled
+  when: not <svc>_container_image_self_build | bool
+  block:
+    - name: Ensure <svc> container image is pulled via community.docker.docker_image_pull
+      when: devture_systemd_docker_base_container_image_pull_method == 'ansible-module'
+      community.docker.docker_image_pull:
+        name: "{{ <svc>_container_image }}"
+        pull: always
+      register: <svc>_container_image_pull_result_ansible_module
+      retries: "{{ devture_playbook_help_container_retries_count }}"
+      delay: "{{ devture_playbook_help_container_retries_delay }}"
+      until: <svc>_container_image_pull_result_ansible_module is not failed
+
+    - name: Ensure <svc> container image is pulled via ansible.builtin.command
+      when: devture_systemd_docker_base_container_image_pull_method == 'command'
+      ansible.builtin.command:
+        cmd: "{{ devture_systemd_docker_base_host_command_docker }} pull {{ <svc>_container_image }}"
+      register: <svc>_container_image_pull_result_command
+      retries: "{{ devture_playbook_help_container_retries_count }}"
+      delay: "{{ devture_playbook_help_container_retries_delay }}"
+      until: <svc>_container_image_pull_result_command is not failed
+      changed_when: "'Downloaded newer image' in <svc>_container_image_pull_result_command.stdout"
+
+- name: Run if 'host' network is not specified to be used
+  when: <svc>_container_network != 'host'
+  block:
+    - name: Ensure <svc> container network is created via community.docker.docker_network
+      when: devture_systemd_docker_base_container_network_creation_method == 'ansible-module'
+      community.docker.docker_network:
+        enable_ipv6: "{{ devture_systemd_docker_base_ipv6_enabled }}"
+        name: "{{ <svc>_container_network }}"
+        driver: bridge
+        driver_options: "{{ devture_systemd_docker_base_container_networks_driver_options }}"
+      register: <svc>_network_creation_result_ansible_module
+
+    - name: Ensure <svc> container network is created via ansible.builtin.command
+      when: devture_systemd_docker_base_container_network_creation_method == 'command'
+      ansible.builtin.command:
+        cmd: >-
+          {{ devture_systemd_docker_base_host_command_docker }} network create
+          {% if devture_systemd_docker_base_ipv6_enabled %}--ipv6{% endif %}
+          {{ devture_systemd_docker_base_container_networks_driver_options_string }}
+          {{ <svc>_container_network }}
+      register: <svc>_network_creation_result_command
+      changed_when: <svc>_network_creation_result_command.rc == 0
+      failed_when: <svc>_network_creation_result_command.rc != 0 and 'already exists' not in <svc>_network_creation_result_command.stderr
+
+- name: Ensure <svc> systemd service is present
+  ansible.builtin.template:
+    src: "{{ role_path }}/templates/systemd/<svc>.service.j2"
+    dest: "{{ devture_systemd_docker_base_systemd_path }}/{{ <svc>_identifier }}.service"
+    mode: "0644"
+  register: <svc>_systemd_service_result
+
+- name: Determine whether <svc> container is stale
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/util/determine_container_staleness.yml"
+
+- name: Determine whether <svc> needs a restart
+  ansible.builtin.set_fact:
+    <svc>_restart_necessary: >-
+      {{
+        <svc>_support_files_result.changed | default(false)
+        or <svc>_container_image_pull_result_ansible_module.changed | default(false)
+        or <svc>_container_image_pull_result_command.changed | default(false)
+        or <svc>_container_image_build_result.changed | default(false)
+        or <svc>_network_creation_result_ansible_module.changed | default(false)
+        or <svc>_network_creation_result_command.changed | default(false)
+        or <svc>_systemd_service_result.changed | default(false)
+        or <svc>_container_stale | bool
+      }}
+```
+
+When a role supports self-building (`<svc>_container_image_self_build`), normalize checkout ownership with `ansible.builtin.file` (`recurse: true`, tagged `molecule-idempotence-notest`), pass `GIT_CONFIG_COUNT: "1"`, `GIT_CONFIG_KEY_0: safe.directory`, `GIT_CONFIG_VALUE_0: "{{ <svc>_container_image_self_build_src_files_path }}"` to `ansible.builtin.git`, and build with `community.docker.docker_image_build` registered as `<svc>_container_image_build_result`.
+
+### `tasks/uninstall.yml` skeleton
+
+Unlike `install.yml`, `uninstall.yml` MUST stop and disable the service directly via `ansible.builtin.service` before removing the unit file, because `systemd_service_manager` skips disabled components (`when: "{{ <svc>_enabled }}"` is false):
+
+```yaml
+- name: Check existence of <svc> systemd service
+  ansible.builtin.stat:
+    path: "{{ devture_systemd_docker_base_systemd_path }}/{{ <svc>_identifier }}.service"
+  register: <svc>_service_stat
+
+- name: Uninstall <svc> systemd services and files
+  when: <svc>_service_stat.stat.exists | bool
+  block:
+    - name: Ensure <svc> systemd service is stopped
+      ansible.builtin.service:
+        name: "{{ <svc>_identifier }}"
+        state: stopped
+        enabled: false
+        daemon_reload: true
+
+    - name: Ensure <svc> systemd service does not exist
+      ansible.builtin.file:
+        path: "{{ devture_systemd_docker_base_systemd_path }}/{{ <svc>_identifier }}.service"
+        state: absent
+
+    - name: Ensure <svc> container network does not exist
+      when: <svc>_container_network_deletion_enabled | bool and <svc>_container_network != 'host'
+      block:
+        - name: Ensure <svc> container network does not exist via community.docker.docker_network
+          when: devture_systemd_docker_base_container_network_creation_method == 'ansible-module'
+          community.docker.docker_network:
+            name: "{{ <svc>_container_network }}"
+            state: absent
+
+        - name: Ensure <svc> container network does not exist via ansible.builtin.command
+          when: devture_systemd_docker_base_container_network_creation_method == 'command'
+          ansible.builtin.command:
+            cmd: "{{ devture_systemd_docker_base_host_command_docker }} network rm {{ <svc>_container_network }}"
+          register: <svc>_network_deletion_result_command
+          changed_when: <svc>_container_network in <svc>_network_deletion_result_command.stdout
+          failed_when: <svc>_network_deletion_result_command.rc != 0 and 'not found' not in <svc>_network_deletion_result_command.stderr
+
+    - name: Ensure <svc> path does not exist
+      ansible.builtin.file:
+        path: "{{ <svc>_base_path }}"
+        state: absent
+```
+
 ## Variables
 
 The playbook can only wire variables the role already defines, under the names it expects. A single-service role needs at least:
@@ -91,6 +255,8 @@ The playbook can only wire variables the role already defines, under the names i
 <svc>_hostname: ""
 <svc>_path_prefix: /
 ```
+
+The comment must contain the literal `# Project source code URL:` followed by the real upstream application's source repository URL, not the `ansible-role-<svc>` repository URL or a project homepage. The playbook's `bin/feeds.py` reads this comment from `defaults/main.yml` to construct a release feed; it recognizes GitHub (`/releases.atom`), GitLab and selected GitLab-like hosts (`/-/tags?format=atom`), cgit (`/atom/`), and several known Gitea/Forgejo hosts. Unsupported forge URLs are reported as unrecognized and do not produce a feed. After wiring the role into a playbook checkout, verify the feed lookup with `python3 bin/feeds.py roles/galaxy check`.
 
 The list pattern is `_default` + `_auto` + `_custom`, so the playbook and the user never write the same variable:
 
@@ -110,29 +276,31 @@ The list pattern is `_default` + `_auto` + `_custom`, so the playbook and the us
 The rest of the surface follows the same shape:
 
 - Container: `<svc>_container_network`, `<svc>_container_network_deletion_enabled`, `<svc>_container_http_port`, `<svc>_container_http_host_bind_port`, `<svc>_container_extra_arguments` (`_auto`/`_custom`), `<svc>_process_extra_arguments`.
-- Image chain: `<svc>_container_image` built from `<svc>_container_image_tag`, `<svc>_container_image_registry_prefix`, `<svc>_container_image_registry_prefix_upstream` and `<svc>_container_image_registry_prefix_upstream_default: docker.io/`, plus the `<svc>_container_image_self_build*` family where the role builds the image. The version itself lives in `<svc>_version: latest` or in the image tag, with a `# renovate:` annotation where the tag is pinned in the role; Renovate and the autotag workflow bump it.
-- Traefik labels: `<svc>_container_labels_traefik_enabled`, `_docker_network`, `_hostname`, `_path_prefix`, `_rule`, `_priority`, `_entrypoints`, `_tls`, `_tls_certResolver`, `_middleware_basic_auth_enabled`, `_additional_request_headers_*`, `_additional_response_headers_*`, and `<svc>_container_labels_additional_labels` (`_auto`/`_custom`).
+- Image chain: `<svc>_container_image` built from `<svc>_container_image_tag`, `<svc>_container_image_registry_prefix`, `<svc>_container_image_registry_prefix_upstream` and `<svc>_container_image_registry_prefix_upstream_default: docker.io/`, plus the `<svc>_container_image_self_build*` family where the role builds the image. Pin the version with a `# renovate:` comment when upstream publishes versioned tags (`# renovate: datasource=docker depName=docker.io/<org>/<img> versioning=semver` above `<svc>_version: 1.2.3`); omit `# renovate:` only when `latest` is the sole upstream tag.
+- Traefik labels: `<svc>_container_labels_traefik_enabled`, `_docker_network`, `_hostname`, `_path_prefix`, `_rule`, `_priority`, `_entrypoints`, `_tls`, `_tls_certResolver` (carries `# noqa var-naming` because Traefik expects camelCase), `_middleware_basic_auth_enabled`, `_additional_request_headers_*`, `_additional_response_headers_*`, and `<svc>_container_labels_additional_labels` (`_auto`/`_custom`).
 - Runtime: `<svc>_container_stop_grace_time_seconds`, `<svc>_container_cleanup_timeout_seconds`, `<svc>_container_cleanup_retry_delay_seconds`, `<svc>_container_cleanup_command`, `<svc>_container_health_interval`.
 - Environment: `<svc>_environment_variables_tz`, `<svc>_environment_variables_additional_variables`.
+- Database (when the service uses Postgres or MariaDB): the role defines defaults for the full family so `with/<engine>.yml` overrides the connection half cleanly:
+
+```yaml
+<svc>_database_hostname: ""              # supplied by with/<engine>.yml
+<svc>_database_port: 5432                # supplied by with/<engine>.yml (3306 for MariaDB)
+<svc>_database_username: <svc>           # owned by the role
+<svc>_database_password: ""              # supplied by with/<engine>.yml
+<svc>_database_sslmode: disable          # supplied by with/postgres.yml
+<svc>_database_name: <svc>               # owned by the role
+<svc>_database_socket_enabled: true      # owned by the role (when Unix sockets are supported)
+<svc>_database_socket_path_container: /run-postgres
+<svc>_database_socket_path_host: ""      # supplied by with/<engine>.yml
+```
+
 - Restart flag: `<svc>_restart_necessary: false`, replaced by `set_fact` at the end of `install.yml`.
 
 Two rules keep this honest. Every default is prefixed with the role name, and role-internal defaults use a `__` prefix. A role never invents `mash_*` variables: if it needs a value the playbook has not set, give the role default a Jinja `default()` instead of a playbook-flavoured twin.
 
-`<svc>_restart_necessary` is the whole restart contract. Set it to `true` when the image, the rendered config or the unit changed during this run, and `false` when nothing did:
+`<svc>_restart_necessary` is the whole restart contract. Set it to `true` whenever support files (`env`, `labels`), the image pull or build, the container network, or the systemd unit changed during this run, OR when `tasks/util/determine_container_staleness.yml` reports `<svc>_container_stale` (the running container's image ID differs from the current image, or the `mtime` of `env`, `labels`, or the `.service` unit is newer than the container's `Created` timestamp — catching failed prior runs that wrote new files without restarting). Carry `| default(false)` on every registered result because skipped tasks leave their register unset or without `.changed`. A role with several units registers the rendered template loop and ORs that flag into one role-wide `<svc>_restart_necessary`.
 
-```yaml
-- name: Determine whether <svc> needs a restart
-  ansible.builtin.set_fact:
-    <svc>_restart_necessary: >-
-      {{
-        <svc>_support_files_result.changed | default(false)
-        or <svc>_systemd_service_result.changed | default(false)
-      }}
-```
-
-The two flags are the `register:` results of the support-file render (`env`, labels) and the systemd-unit render, and each carries `| default(false)` because either task may have been skipped. A role with several units registers the rendered template loop as `<svc>_systemd_unit_result` and ORs that flag instead. A role that builds or pulls its own image ORs `<svc>_container_image_build_result.changed` as well, so an image change alone still triggers the restart.
-
-The component passes it as `restart_necessary` to the service manager, which restarts only what changed on `install-*` runs and everything targeted on `setup-*` runs. A role that starts, enables or restarts services itself defeats both, and races the manager.
+The component passes `<svc>_restart_necessary` as `restart_necessary` to the service manager, which restarts only what changed on `install-*` runs and everything targeted on `setup-*` runs. A role that starts, enables, or restarts services itself in `install.yml` defeats both and races the manager.
 
 ## systemd unit template
 
@@ -141,6 +309,12 @@ The component passes it as `restart_necessary` to the service manager, which res
 The directives that matter:
 
 ```ini
+{#
+SPDX-FileCopyrightText: <year> <author>
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
 [Unit]
 Description=<svc> ({{ <svc>_identifier }})
 {% for service in <svc>_systemd_required_services_list %}
@@ -155,11 +329,41 @@ DefaultDependencies=no
 [Service]
 Type=simple
 Environment="HOME={{ devture_systemd_docker_base_systemd_unit_home_path }}"
-ExecStartPre={{ devture_systemd_docker_base_host_command_sh }} -c '{{ <svc>_container_cleanup_command }}'
-ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} create --rm --name={{ <svc>_identifier }} ...
+ExecStartPre={{ devture_systemd_docker_base_host_command_sh }} -c '{{ <svc>_container_cleanup_command | trim | replace("\n", " ") }}'
+
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} create \
+      --rm \
+      --name={{ <svc>_identifier }} \
+      --log-driver=none \
+      --user={{ <svc>_uid }}:{{ <svc>_gid }} \
+      --cap-drop=ALL \
+      --read-only \
+      --network={{ <svc>_container_network }} \
+      {% if <svc>_container_http_host_bind_port %}
+      -p {{ <svc>_container_http_host_bind_port }}:{{ <svc>_container_http_port }} \
+      {% endif %}
+      --env-file={{ <svc>_base_path }}/env \
+      --label-file={{ <svc>_base_path }}/labels \
+      --mount type=bind,src={{ <svc>_data_path }},dst=/app/data \
+      {% for arg in <svc>_container_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+      {{ <svc>_container_image_self_build_name if <svc>_container_image_self_build else <svc>_container_image }} \
+      {% for arg in <svc>_process_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+
+{% if <svc>_container_network != 'host' %}
+{% for network in <svc>_container_additional_networks %}
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} network connect {{ network }} {{ <svc>_identifier }}
+{% endfor %}
+{% endif %}
+
 ExecStart={{ devture_systemd_docker_base_host_command_docker }} start --attach {{ <svc>_identifier }}
-ExecStop=-{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ devture_systemd_docker_base_container_stop_grace_time_seconds }} {{ <svc>_identifier }}
-ExecStop=-{{ devture_systemd_docker_base_host_command_docker }} rm {{ <svc>_identifier }}
+
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ devture_systemd_docker_base_container_stop_grace_time_seconds }} {{ <svc>_identifier }} 2>/dev/null || true'
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} rm {{ <svc>_identifier }} 2>/dev/null || true'
+
 Restart=always
 RestartSec=30
 SyslogIdentifier={{ <svc>_identifier }}
@@ -169,10 +373,58 @@ WantedBy=multi-user.target
 ```
 
 - Go through `devture_systemd_docker_base_host_command_docker`, `_host_command_systemctl` and `_host_command_sh`; never hardcode `/usr/bin/docker` or `/etc/systemd/system`.
+- Always flatten `<svc>_container_cleanup_command` with `| trim | replace("\n", " ")`; an embedded newline breaks systemd's `ExecStartPre=` line.
+- Always pass `--log-driver=none`: stdout and stderr go to journald via `docker start --attach` and `SyslogIdentifier={{ <svc>_identifier }}`, avoiding duplicate Docker log files.
 - `Requires`/`After` come from the required list (hard ordering), `Wants` from the wanted list (soft). Both lists exist so the playbook can order the unit after Docker, a database or a mailer without touching the role.
-- The `ExecStartPre` stale-container cleanup is what makes a killed container recoverable; keep the `cleanup_command` family.
-- Extra networks are connected with an `ExecStartPre=docker network connect ...` loop, one line per entry in `<svc>_container_additional_networks`.
+- Guard `docker network connect` with `{% if <svc>_container_network != 'host' %}` so host-networked containers do not fail `ExecStartPre`.
 - Harden where the image allows it: `--cap-drop=ALL`, `--read-only`, `--tmpfs`, `--security-opt=no-new-privileges`, and `Restart=always` on top of container-level flags.
+
+## Support file templates (`env.j2` and `labels.j2`)
+
+`templates/env.j2` renders environment variables and appends `<svc>_environment_variables_additional_variables` verbatim at the end:
+
+```jinja
+{#
+SPDX-FileCopyrightText: <year> <author>
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
+TZ={{ <svc>_environment_variables_tz }}
+
+{{ <svc>_environment_variables_additional_variables }}
+```
+
+`templates/labels.j2` emits Traefik labels when `<svc>_container_labels_traefik_enabled` is true, builds a `middlewares` list (basic auth, slashless redirect, strip-prefix, request/response headers, optional compression), sets `tls={{ <svc>_container_labels_traefik_tls | to_json }}`, and appends `<svc>_container_labels_additional_labels` at the end:
+
+```jinja
+{% if <svc>_container_labels_traefik_enabled %}
+traefik.enable=true
+{% if <svc>_container_labels_traefik_docker_network %}
+traefik.docker.network={{ <svc>_container_labels_traefik_docker_network }}
+{% endif %}
+{% set middlewares = [] %}
+{# append middleware names to `middlewares` and define each middleware here #}
+traefik.http.routers.{{ <svc>_identifier }}.rule={{ <svc>_container_labels_traefik_rule }}
+{% if <svc>_container_labels_traefik_priority | int > 0 %}
+traefik.http.routers.{{ <svc>_identifier }}.priority={{ <svc>_container_labels_traefik_priority }}
+{% endif %}
+traefik.http.routers.{{ <svc>_identifier }}.service={{ <svc>_identifier }}
+{% if middlewares | length > 0 %}
+traefik.http.routers.{{ <svc>_identifier }}.middlewares={{ middlewares | join(',') }}
+{% endif %}
+traefik.http.routers.{{ <svc>_identifier }}.entrypoints={{ <svc>_container_labels_traefik_entrypoints }}
+traefik.http.routers.{{ <svc>_identifier }}.tls={{ <svc>_container_labels_traefik_tls | to_json }}
+{% if <svc>_container_labels_traefik_tls %}
+traefik.http.routers.{{ <svc>_identifier }}.tls.certResolver={{ <svc>_container_labels_traefik_tls_certResolver }}
+{% endif %}
+traefik.http.services.{{ <svc>_identifier }}.loadbalancer.server.port={{ <svc>_container_http_port }}
+{% endif %}
+
+{% for arg in <svc>_container_labels_additional_labels %}
+{{ arg }}
+{% endfor %}
+```
 
 ## validate_config.yml
 
@@ -209,7 +461,29 @@ Two styles are in use; both are accepted, and both must name the variable and th
 
 ## meta/main.yml
 
-`galaxy_info` only — no `dependencies`, no `collections`. The base roles are implicit dependencies of the playbook, documented in the role's `README.md`:
+`galaxy_info` only — no `dependencies`, no `collections` (satisfies `ansible-lint`'s `meta-no-dependencies` rule in the `production` profile). A license is mandatory or `ansible-galaxy` refuses the role:
+
+```yaml
+---
+galaxy_info:
+  author: <author>
+  role_name: <svc>
+  namespace: mash
+  description: <brief description>
+  platforms:
+    - name: Debian
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+    - name: ArchLinux
+      versions: [all]
+    - name: EL
+      versions: [all]
+  license: AGPL-3.0-or-later
+  min_ansible_version: "2.1"
+```
+
+The base roles are implicit dependencies of the playbook, documented in the role's `README.md`:
 
 ```markdown
 This role *implicitly* depends on:
@@ -243,7 +517,7 @@ A role is wireable when every item below exists; each is consumed by a named pla
 2. `<svc>_identifier` — `component.yml` builds `name: "{{ <svc>_identifier }}.service"`.
 3. `<svc>_base_path`, `<svc>_data_path` — `wiring.yml` derives them from `mash_playbook_base_path`.
 4. `<svc>_uid`, `<svc>_gid`, defaulting to `""` — `wiring.yml` maps `mash_playbook_uid`/`_gid`; validation catches an empty value.
-5. `<svc>_restart_necessary`, set by `set_fact` — `component.yml` passes it to the service manager.
+5. `<svc>_restart_necessary`, set by `set_fact` from support files, image pull/build, network creation, systemd unit changes, and `tasks/util/determine_container_staleness.yml` (`<svc>_container_stale`) — `component.yml` passes it to the service manager.
 6. `<svc>_systemd_required_services_list` with `_default`/`_auto`/`_custom` — `wiring.yml` writes `_auto`; use this list when the service cannot start without the peer (Docker, a mandatory database), and `<svc>_systemd_wanted_services_list` when the ordering is only desirable (an optional cache or mailer).
 7. `<svc>_systemd_wanted_services_list` with `_default`/`_auto`/`_custom` — `wiring.yml` writes `_auto` for the mailer.
 8. `<svc>_container_additional_networks` with `_auto`/`_custom` — `wiring.yml` writes `_auto` for the reverse proxy and database networks.

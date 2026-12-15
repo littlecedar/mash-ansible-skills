@@ -30,8 +30,21 @@ Four preferences decide most arguments:
 
 - `{{ value }}` — one space inside the braces, always.
 - Drop the braces in `when`, `changed_when`, `failed_when` and `until`; they take expressions, not templates.
-- Cast bare variables in `when` with `| bool`, `| int` or `| float` instead of relying on truthiness.
-- Guard cross-component variables with `| default(false)`; injected entries are evaluated even for disabled components on Ansible before 2.19.
+- Return an explicit boolean in `when`, `changed_when`, `failed_when`, `until` and `assert.that`: ansible-core 2.19+ treats non-boolean ("truthy") conditional results (strings, lists, integers) as broken-conditional errors by default. Cast booleans with `| bool`, test strings/lists with `| length > 0`, and never wrap a condition expression in nested quotes.
+
+```yaml
+# Wrong (fails on ansible-core 2.19+ or ansible-lint no-jinja-when)
+when: "{{ my_service_enabled }}"
+when: my_service_items
+when: my_service_hostname
+
+# Right
+when: my_service_enabled | bool
+when: my_service_items | length > 0
+when: my_service_hostname | string | length > 0
+```
+
+- Guard cross-component variables with `| default(false)`; injected entries are evaluated even for disabled components on Ansible before 2.19. On Ansible 2.19+, nested non-scalars with embedded templates are evaluated lazily on access only, so `defined` and `default` on an outer mapping no longer inspect unresolved nested templates until those keys are read.
 - Validate with filters rather than regex when possible: `| string | length == 0`, `| string | length in [16, 24, 32]`.
 - Compose lists and dicts with filters — `selectattr`, `rejectattr`, `map`, `dict2items`, `items2dict`, `combine` — instead of long inline conditionals. The component generator materialises injected entries exactly this way.
 - Break a long expression across lines inside a `>-` or `|` block; do not compress it onto one line to avoid wrapping.
@@ -57,7 +70,7 @@ Four preferences decide most arguments:
 - State the desired state explicitly — `state: present`, `state: started`, `state: absent` — rather than relying on defaults.
 - Pass lists to package and other list-accepting modules instead of looping.
 - Where a `devture_systemd_docker_base_*_method` variable selects between the Ansible module and the host CLI, write both branches. The module branch is the default; the CLI branch exists for hosts where the module cannot reach the daemon.
-- Prefer `notify` and handlers over `when: <result> is changed`, and never use `meta: end_play` (`meta: end_host` if a host must stop).
+- Prefer `notify` and handlers over `when: <result> is changed` for non-service tasks, **except** never use a handler to start, stop or restart a MASH service's systemd unit (that belongs exclusively to `<svc>_restart_necessary` and `systemd_service_manager`). Never use `meta: end_play` (`meta: end_host` if a host must stop).
 - Be careful with `ignore_errors`, especially around blocks containing asserts: it hides the assert.
 - Register results only when they are read, and treat check mode explicitly: tasks must not fail there, and must report changes honestly.
 
@@ -85,13 +98,14 @@ The hook runner is prek, not pre-commit, pinned in `mise.toml` and invoked throu
 
 | Hook | Scope | Catches |
 | --- | --- | --- |
-| `check-added-large-files`, `check-case-conflict`, `check-merge-conflict`, `check-json`, `check-toml`, `check-shebang-scripts-are-executable`, `trailing-whitespace`, `end-of-file-fixer` | all tracked files | file hygiene |
+| `check-added-large-files`, `check-case-conflict`, `check-merge-conflict`, `check-json`, `check-toml`, `check-shebang-scripts-are-executable`, `mixed-line-ending`, `trailing-whitespace`, `end-of-file-fixer` | all tracked files | file hygiene and LF line endings |
 | `detect-private-key` | all tracked files | committed private keys; the only secret scan |
 | `markdownlint` | Markdown | structure; line length, inline HTML, link fragments and descriptive link text are disabled |
 | `codespell` | all tracked files | typos, with a small ignore list |
 | `reuse` | all tracked files | missing SPDX headers; `REUSE.toml` covers exemptions |
 | `yamllint` | all YAML | style per `.yamllint` |
-| `ansible-lint` | `roles/mash/` only | task and role problems; `components/` is never linted |
+| `ansible-lint` | `roles/mash/` only | task and role problems in `production` profile; `components/` is never linted |
+| `renovate-config-validator` | `.github/renovate.json` | Renovate configuration schema |
 | `check-components` | `components/`, `bin/optimize.py` | component structure, keys, `accepts`/`inject`, duplicate variables |
 | `update-supported-services` | every commit (`always_run`); rewrites `docs/supported-services.md` from `components/` | a `docs` row added, changed or removed; the tables are always regenerated |
 | `check-components-jinja` | `components/**/*.yml` | Jinja syntax inside component YAML values |
@@ -99,3 +113,16 @@ The hook runner is prek, not pre-commit, pinned in `mise.toml` and invoked throu
 | `test-optimize`, `test-install-roles`, `test-ansible-python` | their own paths | the generator, the role installer and the Ansible interpreter wrapper |
 
 Two consequences: component YAML gets no ansible-lint coverage, so `check-components` (`bin/optimize.py --check`), `check-components-jinja` and `check-components-user-variables` are the whole static gate there, with `update-supported-services` only regenerating the tables rather than checking anything; and because link-fragment checking is disabled for Markdown, a moved heading leaves links broken with nothing reporting it — check anchors by hand after moving a section.
+
+### ansible-lint `production` profile rules to satisfy in roles
+
+Every MASH role repo (and `roles/mash/` in the playbook) runs `ansible-lint` with `profile: production` (`yaml[line-length]` skipped; `roles/mash/` also skips `var-naming[no-role-prefix]`). The rules that most commonly reject generated tasks:
+
+- `fqcn[action]` / `fqcn[action-core]` — use full module names (`ansible.builtin.file`, `ansible.builtin.template`, `community.docker.docker_image_pull`); never use `collections:` in plays or roles.
+- `risky-file-permissions` + `yaml[octal-values]` — always pass explicit quoted 4-digit modes (`mode: "0750"`, `mode: "0640"`, `mode: "0644"`); never omit `mode:` or write bare `0640`.
+- `name[casing]` / `name[template]` — start every task name with an uppercase verb and place any `{{ ... }}` expression at the end.
+- `no-changed-when` — every `ansible.builtin.command` or `ansible.builtin.shell` task must declare `changed_when:`.
+- `no-jinja-when` — omit `{{ }}` inside `when:`, `changed_when:`, `failed_when:` and `until:`.
+- `var-naming` — lowercase `snake_case` prefixed with the role name; add `# noqa var-naming` only where an upstream key mandates camelCase (e.g. `<svc>_container_labels_traefik_tls_certResolver`).
+- `meta-no-dependencies` — keep `meta/main.yml` free of `dependencies:`.
+- `use-loop` — prefer `loop:` over `with_items:` in newly written tasks, even though older upstream roles still contain `with_items:`.

@@ -40,6 +40,80 @@
         "States that a routine service addition needs no CHANGELOG.md entry",
         "Does not place service documentation under docs/"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "Write the core tasks and systemd unit template for a new standalone MASH Ansible role `ansible-role-shlink` that runs a Docker container with Traefik labels.",
+      "expected_output": "Tagged install/uninstall blocks in tasks/main.yml, dual-method image pull and network creation plus container staleness detection and full restart_necessary in tasks/install.yml, service stop/disable in tasks/uninstall.yml, and a systemd unit using devture_systemd_docker_base_* variables and --log-driver=none.",
+      "expectations": [
+        "tasks/main.yml uses two tagged blocks: install tagged setup-all, setup-shlink, install-all, install-shlink; uninstall tagged setup-all, setup-shlink only",
+        "tasks/install.yml implements both ansible-module and command branches for image pull and network creation",
+        "tasks/install.yml includes tasks/util/determine_container_staleness.yml and computes shlink_restart_necessary from support files, image pull/build, network creation, systemd unit, and shlink_container_stale",
+        "tasks/install.yml never starts, restarts, or enables the systemd service or uses restart handlers",
+        "tasks/uninstall.yml stops and disables the unit with ansible.builtin.service (state: stopped, enabled: false, daemon_reload: true) before deleting the unit file",
+        "All file and template tasks specify explicit quoted 4-digit modes (e.g. \"0750\", \"0640\", \"0644\") and FQCN module names",
+        "templates/systemd/shlink.service.j2 uses devture_systemd_docker_base_host_command_docker, flattens shlink_container_cleanup_command with trim and replace(\"\\n\", \" \"), passes --log-driver=none, and guards additional network connects on shlink_container_network != 'host'",
+        "meta/main.yml contains galaxy_info only with no dependencies key"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Renovate opened a PR bumping `components/miniflux/requirements.yml` to a new role release that renamed `miniflux_foo_bar` to `miniflux_foo_baz` and added a deprecation check for it in the role's `tasks/validate_config.yml`. What needs to be reviewed and changed in the MASH playbook?",
+      "expected_output": "Diff the role's defaults/main.yml, update any reference to the renamed variable in wiring.yml, with/*.yml, component.yml, or README.md, skip CHANGELOG.md because validate_config.yml already reports an actionable error, and run `just prek-run-on-all`.",
+      "expectations": [
+        "Checks the upstream role's defaults/main.yml diff to confirm every variable set by wiring.yml, with/*.yml, and component.yml still exists",
+        "Updates references from miniflux_foo_bar to miniflux_foo_baz in the component's wiring/with/README files if used",
+        "Explicitly states no CHANGELOG.md entry is needed because the role's tasks/validate_config.yml already fails with an actionable migration error",
+        "Runs `just prek-run-on-all` (including check-components, check-components-jinja, and check-components-user-variables)"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "I ran `just install-service miniflux --extra-vars='miniflux_enabled=true'` on a fresh inventory that does not mention miniflux in `vars.yml`, and nothing ran for Miniflux. Why, and how do I fix it?",
+      "expected_output": "Component optimization scans variable names in inventory host_vars/ and group_vars/ only and ignores --extra-vars, so miniflux was omitted from the generated setup.yml and group_vars/mash_servers/; set miniflux_enabled: true in inventory/host_vars/<host>/vars.yml or run `just optimize-disable`.",
+      "expectations": [
+        "Explains that bin/optimize.py determines active components by matching activation_prefix against variable names in host_vars/ and group_vars/ only",
+        "Explains that --extra-vars (and inline hosts-file variables) are ignored by optimization even though they have highest Ansible runtime precedence",
+        "Advises defining miniflux_enabled: true in inventory/host_vars/<host>/vars.yml (or temporarily running `just optimize-disable`)",
+        "Does not propose editing generated setup.yml or group_vars/mash_servers/ directly"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "I want to run a custom cleanup role of my own right after all MASH services finish starting, without modifying the upstream MASH playbook repository. How do I structure it?",
+      "expected_output": "Create a local component under inventory/components/<name>/ with component.yml (description, activation_prefix, setup.priority > 9040, setup.entry referencing ./roles/<role> with explicit tags and when), wiring.yml, and roles/<role>/tasks/main.yml.",
+      "expectations": [
+        "Places the component under inventory/components/<name>/ with a name that does not collide with any playbook component",
+        "Includes component.yml with description, activation_prefix, and setup.priority greater than 9040 (e.g. 9050)",
+        "References the local role as ./roles/<role> in setup.entry with explicit tags (setup-all, install-all, setup-<name>, install-<name>) and boolean when condition",
+        "Notes that ansible.cfg ignores ^components$ as an inventory source and that inventory components do not appear in docs/supported-services.md"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Create a new standalone MASH role for the upstream project https://github.com/example/app and prepare it for publishing. What licensing, source URL, and pre-commit setup should it have?",
+      "expected_output": "Use AGPL-3.0-or-later by default for original role code and publish it with REUSE-compliant SPDX metadata and license text; put the project's actual source repository URL in the exact defaults/main.yml comment that bin/feeds.py reads; configure mise-pinned prek with a pre-commit hook and pass the configured lint/format checks before submitting.",
+      "expectations": [
+        "Defaults original role files and meta/main.yml galaxy_info.license to AGPL-3.0-or-later unless the owner specifies another license",
+        "Uses accurate SPDX copyright/license headers, includes the license text under LICENSES/, and configures REUSE annotations/checking",
+        "Preserves existing license and copyright notices on third-party files rather than relicensing them by default",
+        "Adds the literal # Project source code URL: https://github.com/example/app comment to defaults/main.yml, using the application source repository rather than the Ansible role URL",
+        "Pins prek in mise.toml and configures .pre-commit-config.yaml so formatting and lint checks run at the pre-commit stage",
+        "Installs the mise-backed Git hook and runs just prek-run-on-all, resolving failures before submission",
+        "Uses an upstream URL supported by bin/feeds.py and explains unsupported forge URLs will not yield a feed"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "This role pins prek in mise.toml, but its .pre-commit-config.yaml has default_install_hook_types: [pre-push]. I want formatting and linting to block each commit. Is installing the current hook enough, and what should I change and verify?",
+      "expected_output": "No: the current configuration installs only a pre-push shim, which does not block commits. Configure and install a pre-commit hook, ensure relevant hooks are eligible for the pre-commit stage, then run all configured hooks before submitting.",
+      "expectations": [
+        "States that a pre-push-only hook does not run as a pre-commit gate",
+        "Explains default_install_hook_types controls installed Git shims and hook stages independently control when checks execute",
+        "Changes default_install_hook_types to include pre-commit and checks hook stages so formatting/lint checks run at pre-commit",
+        "Uses the mise-backed prek installation recipe to install the configured Git hook",
+        "Runs just prek-run-on-all and requires all configured checks, including ansible-lint, to pass before submission"
+      ]
     }
   ]
 }

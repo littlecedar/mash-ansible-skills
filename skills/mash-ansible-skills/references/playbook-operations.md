@@ -34,10 +34,12 @@ Tags are declared by the roles, not by the generated `setup.yml` entries, so a r
 | `just list-services-all` | `_optimize-files --all-components --list-services` | every service name and description |
 | `just list-services-own` | `_optimize-files --list-services` | the services in use by the inventory |
 | `just list-tags` | `_prepare-files`, `_install-roles`, then `ansible-playbook --list-tags` over `setup.yml` | the tags of the services in use |
+| `just run <args>` | `_prepare-files`, `_install-roles`, then `ansible-playbook -i <inventory> setup.yml <args>` | low-level playbook invocation (also integrates `etkepass` when installed) |
 | `just run-tags <tags>` | `--tags=<tags>` plus any extra arguments | raw tag runs; adds no `start` |
 | `just start-all`, `just stop-all` | `--tags=start-all` / `stop-all` | all services |
 | `just start-group <group>`, `just stop-group <group>` | `--tags=start-group` with `group=<group>` | one service group |
 | `just optimize-enable`, `just optimize-disable` | toggles `run/optimization-disabled` | include only components in use, or all of them |
+| `just prek <args>` | `mise exec -- prek <args>` | pass arbitrary arguments to prek |
 | `just prek-run-on-staged`, `just prek-run-on-all` | `mise exec -- prek run [--all-files]` | the lint and validation gates |
 | `just prek-install-git-pre-commit-hook` | `prek install`, then points the generated hook at mise's shim | install the git hook once per clone |
 | `just mise <args>` | mise with the project-local data directory | inspect or install tool versions |
@@ -74,9 +76,16 @@ Conditional restart reads each service's `restart_necessary` flag, which the rol
 
 The playbook runs only the components in use, which is decided per component by whether the inventory sets a variable whose name starts with its `activation_prefix`.
 
-- Only variables in `host_vars/` and `group_vars/` count. Variables set inline in the hosts file or passed with `--extra-vars` do not activate a component.
+- Only variables in `host_vars/` and `group_vars/` count. Variables set inline in the hosts file or passed with `--extra-vars` do not activate a component, even though `--extra-vars` has the highest Ansible runtime precedence.
+- Precedence order from lowest to highest: role `defaults/main.yml` (`<svc>_enabled: true`) → playbook generated `group_vars/mash_servers/` (`<svc>_enabled: false` + wiring) → inventory `host_vars/` / `group_vars/` (operator overrides + activation) → `--extra-vars`.
 - The inventory is `inventory/hosts` unless `ANSIBLE_INVENTORY` points elsewhere. Before any inventory with variable files exists, all components are included.
 - `just optimize-disable` includes everything, which is the way to see a component whose activation is unclear; `just optimize-enable` returns to the inventory-driven selection.
+
+## Ansible environment and SSH
+
+- Minimum `ansible-core` is `2.15.1` (required by the Docker role); `2.19+` is recommended so disabled `inject` entries are not eagerly evaluated and broken non-boolean conditionals fail loudly.
+- On `ansible-core` 2.21+, forked workers call `setsid()` and lose `/dev/tty`, so SSH cannot prompt for unknown host keys or key passphrases (`Host key verification failed` or `Data could not be sent to remote host`). Confirm the host key once with plain `ssh` into `known_hosts`, and load passphrase-protected keys into `ssh-agent` (`ssh-add`) before running the playbook.
+- When running Ansible via the official `ghcr.io/devture/ansible` Docker image on the server itself, pass `--connection=community.docker.nsenter` (or set `ansible_connection=community.docker.nsenter` in `inventory/hosts`) and run `git config --global --add safe.directory /work` inside the container to avoid ownership errors.
 
 ## Developing a role against the playbook
 

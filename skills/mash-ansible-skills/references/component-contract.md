@@ -2,7 +2,7 @@
 
 What a directory under `components/` may contain, what each file does, and what the playbook checks before it will use it. Read this before creating or editing a component. Back to [the skill](../SKILL.md).
 
-Ground truth: the upstream playbook after commit `d18977c4`. Component structure is validated by `bin/optimize.py`; `docs/developer-documentation.md` documents the same rules in prose.
+Ground truth: the upstream playbook at commit `6191c489`. Component structure is validated by `bin/optimize.py`; `docs/developer-documentation.md` documents the same rules in prose.
 
 ## Pipeline
 
@@ -190,7 +190,155 @@ Ownership rules:
 - A variable that refers to another component which may not be in use needs `| default(false)`, e.g. `postgres_enabled | default(false)`.
 - `mash_playbook_generic_secret_key` is meant to be rotatable, so hash it into derived secrets rather than using it as one. The postgres wiring derives a per-service password with `hash('sha512') | to_uuid`.
 
-Database and mail integration go into `inject` (declaration) plus `with/postgres.yml` or `with/exim_relay.yml` (values). `docs/developer-documentation.md` carries the full Jinja snippets for both.
+Database, reverse-proxy, mail, and Hubsite integrations follow fixed patterns copied verbatim from upstream components. Check the target role's `defaults/main.yml` before using any snippet, because every variable name below must match what the role defines.
+
+### Traefik overlay and wiring
+
+In `wiring.yml`, attach the reverse-proxy network and enable Traefik labels unconditionally when the playbook's reverse proxy provides them:
+
+```yaml
+<svc>_container_additional_networks_auto: |
+  {{
+    ([mash_playbook_reverse_proxyable_services_additional_network] if mash_playbook_reverse_proxyable_services_additional_network else [])
+  }}
+
+<svc>_container_labels_traefik_enabled: "{{ mash_playbook_traefik_labels_enabled }}"
+<svc>_container_labels_traefik_docker_network: "{{ mash_playbook_reverse_proxyable_services_additional_network }}"
+```
+
+If the role also supports Traefik compression middleware, map it to the playbook's global switches (note the upstream spelling `compession`, without an `r`):
+
+```yaml
+<svc>_container_labels_traefik_compression_middleware_enabled: "{{ mash_playbook_reverse_proxy_traefik_middleware_compession_enabled }}"
+<svc>_container_labels_traefik_compression_middleware_name: "{{ mash_playbook_reverse_proxy_traefik_middleware_compession_name if mash_playbook_reverse_proxy_traefik_middleware_compession_enabled else '' }}"
+```
+
+In `with/traefik.yml`, supply only the entrypoint and TLS resolver:
+
+```yaml
+# SPDX-FileCopyrightText: <year> <author>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+<svc>_container_labels_traefik_entrypoints: "{{ traefik_entrypoint_primary }}"
+<svc>_container_labels_traefik_tls_certResolver: "{{ traefik_certResolver_primary }}"
+```
+
+### Postgres and MariaDB overlays
+
+For a Postgres-backed service (with Unix socket support), declare `inject.postgres.managed_databases` in `component.yml`, add service and network dependencies in `wiring.yml`, and ship `with/postgres.yml` in the same change:
+
+```yaml
+# In wiring.yml
+<svc>_systemd_required_services_list_auto: |
+  {{
+    ([postgres_identifier ~ '.service'] if postgres_enabled | default(false) and (<svc>_database_hostname == postgres_connection_hostname or <svc>_database_socket_enabled) else [])
+  }}
+
+<svc>_container_additional_networks_auto: |
+  {{
+    ([mash_playbook_reverse_proxyable_services_additional_network] if mash_playbook_reverse_proxyable_services_additional_network else [])
+    +
+    ([postgres_container_network] if postgres_enabled | default(false) and (<svc>_database_hostname == postgres_connection_hostname and <svc>_container_network != postgres_container_network and not <svc>_database_socket_enabled) else [])
+  }}
+```
+
+```yaml
+# with/postgres.yml
+# SPDX-FileCopyrightText: <year> <author>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+<svc>_database_hostname: "{{ postgres_connection_hostname if postgres_enabled and not <svc>_database_socket_enabled else '' }}"
+<svc>_database_port: "{{ postgres_connection_port if postgres_enabled else '5432' }}"
+<svc>_database_password: "{{ (mash_playbook_generic_secret_key + ':<svc>.db') | hash('sha512') | to_uuid }}"
+<svc>_database_sslmode: "{{ 'disable' if postgres_enabled and (<svc>_database_hostname == postgres_connection_hostname or <svc>_database_socket_enabled) else 'prefer' }}"
+<svc>_database_socket_path_host: "{{ postgres_run_path }}"
+```
+
+For MariaDB, follow the same structure with `inject.mariadb.managed_databases`, `mariadb_connection_hostname`, `mariadb_connection_port`, `mariadb_run_path`, and default port `'3306'`:
+
+```yaml
+# with/mariadb.yml
+# SPDX-FileCopyrightText: <year> <author>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+<svc>_database_hostname: "{{ mariadb_connection_hostname if mariadb_enabled and not <svc>_database_socket_enabled else '' }}"
+<svc>_database_port: "{{ mariadb_connection_port if mariadb_enabled else '3306' }}"
+<svc>_database_password: "{{ (mash_playbook_generic_secret_key + ':db.<svc>.ma') | hash('sha512') | to_uuid }}"
+<svc>_database_socket_path_host: "{{ mariadb_run_path }}"
+```
+
+When a service supports multiple database engines (for example Postgres, MariaDB, and SQLite as in `components/docuseal/`), leave `<svc>_database_type` without a default value in the role's `defaults/main.yml` so the operator chooses explicitly, and guard each engine's `inject`, `wiring.yml` required services, and `wiring.yml` networks with `and <svc>_database_type == 'postgres'` (or `'mysql'`).
+
+### exim_relay (mailer) overlay
+
+In `wiring.yml`, add `exim_relay` to `*_systemd_wanted_services_list_auto` (soft dependency, not required) and `*_container_additional_networks_auto`; in `with/exim_relay.yml`, set the role's mailer variables (adjust variable names to match the role's actual defaults):
+
+```yaml
+# In wiring.yml
+<svc>_systemd_wanted_services_list_auto: |
+  {{
+    ([exim_relay_identifier ~ '.service'] if exim_relay_enabled | default(false) and <svc>_config_mailer_smtp_addr == exim_relay_identifier else [])
+  }}
+
+# Added to <svc>_container_additional_networks_auto:
+# ([exim_relay_container_network] if exim_relay_enabled | default(false) and <svc>_config_mailer_smtp_addr == exim_relay_identifier and <svc>_container_network != exim_relay_container_network else [])
+```
+
+```yaml
+# with/exim_relay.yml
+# SPDX-FileCopyrightText: <year> <author>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+<svc>_config_mailer_enabled: "{{ exim_relay_enabled }}"
+<svc>_config_mailer_smtp_addr: "{{ exim_relay_identifier if exim_relay_enabled else '' }}"
+<svc>_config_mailer_smtp_port: 8025
+<svc>_config_mailer_from: "{{ exim_relay_sender_address if exim_relay_enabled else '' }}"
+<svc>_config_mailer_protocol: "{{ 'smtp' if exim_relay_enabled else '' }}"
+```
+
+### Hubsite overlay (optional)
+
+Only for browsable web applications worth a card on Hubsite: add `inject.hubsite.services` in `component.yml` and define the playbook-owned `mash_playbook_hubsite_service_<svc>_*` variables in `with/hubsite.yml` (never `hubsite_service_*`, which fails `playbook_migration`):
+
+```yaml
+# In component.yml under inject:
+  hubsite:
+    services:
+      - name: "{{ mash_playbook_hubsite_service_<svc>_name }}"
+        url: "{{ mash_playbook_hubsite_service_<svc>_url }}"
+        logo_location: "{{ mash_playbook_hubsite_service_<svc>_logo_location }}"
+        description: "{{ mash_playbook_hubsite_service_<svc>_description }}"
+        priority: "{{ mash_playbook_hubsite_service_<svc>_priority }}"
+        when: "{{ mash_playbook_hubsite_service_<svc>_enabled }}"
+```
+
+```yaml
+# with/hubsite.yml
+# SPDX-FileCopyrightText: <year> <author>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+mash_playbook_hubsite_service_<svc>_enabled: "{{ <svc>_enabled }}"
+mash_playbook_hubsite_service_<svc>_name: <Display Name>
+mash_playbook_hubsite_service_<svc>_url: "https://{{ <svc>_hostname }}{{ <svc>_path_prefix }}"
+mash_playbook_hubsite_service_<svc>_logo_location: "{{ role_path }}/assets/<svc>.png"
+mash_playbook_hubsite_service_<svc>_description: "<Short description>"
+mash_playbook_hubsite_service_<svc>_priority: 1000
+```
 
 ## README.md
 
@@ -211,13 +359,102 @@ Attribution: when a page is adapted from another component, keep its `SPDX-FileC
 
 Keep it about current configuration and lasting procedures. Release history belongs in the role's release notes or the playbook `CHANGELOG.md`, not on the service page.
 
+Minimal skeleton for a new service page (place the `vars.yml` example below inside a fenced `yaml` block under `## Configuration`):
+
+```markdown
+<!--
+SPDX-FileCopyrightText: <year> <author>
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# <Service>
+
+The playbook installs and configures [<Service>](https://example.org/).
+
+<Service> is <one-sentence summary>.
+
+For details about configuring the [Ansible role for <Service>](https://github.com/<org>/ansible-role-<svc>), check:
+
+- 🌐 [the role's documentation](https://github.com/<org>/ansible-role-<svc>/blob/main/docs/configuring-<svc>.md) online
+- 📁 `roles/galaxy/<svc>/docs/configuring-<svc>.md` locally, if the [Ansible roles have been fetched](../../docs/installing.md)
+
+## Dependencies
+
+This service requires the following other services:
+
+- [Postgres](../postgres/README.md) database
+- [Traefik](../traefik/README.md) reverse-proxy server
+
+## Configuration
+
+To enable this service, add the configuration block below to `vars.yml` and re-run the [installation](../../docs/installing.md) process.
+
+## Usage
+
+After installation completes, <Service> is available at `https://mash.example.com/<svc>`.
+
+## Troubleshooting
+
+Refer to [the role's troubleshooting section](https://github.com/<org>/ansible-role-<svc>/blob/main/docs/configuring-<svc>.md#troubleshooting) for details.
+
+## Related services
+
+- [<Neighbour>](../<neighbour>/README.md) — <brief comparison>
+```
+
+Standard `vars.yml` configuration block for `## Configuration`:
+
+```yaml
+########################################################################
+#                                                                      #
+# <svc>                                                                #
+#                                                                      #
+########################################################################
+
+<svc>_enabled: true
+
+<svc>_hostname: mash.example.com
+<svc>_path_prefix: /<svc>
+
+########################################################################
+#                                                                      #
+# /<svc>                                                               #
+#                                                                      #
+########################################################################
+```
+
 ## docs/supported-services.md
 
 The component declares its row: `docs: {name, url, section}`. `bin/optimize.py --update-supported-services=docs/supported-services.md` regenerates the three tables (`foss`, `system`, `non-free`) between their markers, and the `update-supported-services` pre-commit hook runs it on every commit. Never edit the page: a hand edit is overwritten. `docs` requires a `README.md` beside it, because the table links to it.
 
 ## Components in the inventory
 
-A component may also live at `inventory/components/<name>/` (see `docs/extending-the-playbook.md`). Same closed set, same keys, same check; `description` is required there too. `just` installs its role from its `requirements.yml` and places it in `setup.yml` by priority. Only the playbook's own components appear in `docs/supported-services.md`.
+A component may also live at `inventory/components/<name>/` (see `docs/extending-the-playbook.md`). Same closed set, same keys, same check; `description` is required there too. `ansible.cfg` sets `ignore_patterns = ^components$` so Ansible does not parse `inventory/components/` as an inventory source. `just` installs its role from its `requirements.yml` and places it in `setup.yml` by priority, though `just update` does not bump pins inside `inventory/components/*/requirements.yml`. A custom component name must not collide with any playbook component (`bin/optimize.py` fails on duplicate names), and only the playbook's own components appear in `docs/supported-services.md`.
+
+Example local hook component at `inventory/components/hooks/` running a local role at `./roles/after_services` after all services finish (note explicit `tags:` and `when:`, because untagged entries are skipped by `just install-all`):
+
+```yaml
+# inventory/components/hooks/component.yml
+description: Runs custom tasks after all services are set up
+activation_prefix: hooks_
+
+setup:
+  priority: 9050
+  entry:
+    - role: ./roles/after_services
+      when: hooks_enabled | bool
+      tags:
+        - setup-all
+        - install-all
+        - setup-hooks
+        - install-hooks
+```
+
+```yaml
+# inventory/components/hooks/wiring.yml
+hooks_enabled: false
+```
 
 ## Generated files
 
@@ -247,8 +484,10 @@ Every failure is printed as `Error: <message>`, and the messages are specific en
 | `<path> needs a `description` (a brief one, as `just list-services-all` shows it)` | missing or empty `description` |
 | `<path>: `docs` may only contain <keys>` | stray key under `docs` |
 | `<path>: `docs` needs a `name`` | `docs` without a display name |
+| `<path>: `docs.url` must be an http(s) URL, without spaces, `|`, `<` or `>`` | invalid or malformed `docs.url` |
 | `<path>: `docs.section` must be one of: <sections>` | wrong or missing section |
 | `<path>: `docs` lists the component, but it has no README.md to link to` | `docs` without the service page |
+| `<path> has the same name as <other>. Rename one of them` | `inventory/components/<name>` collides with `components/<name>` |
 | `<path> must contain exactly one role, named <name>` | `requirements.yml` is a list of two, or the `name` differs from the directory |
 | `<path>: `setup` may only contain <keys> (or be a list of such)` | stray key under `setup` |
 | `<path>: `setup.priority` must be a number` | priority is a string |
@@ -263,7 +502,7 @@ Every failure is printed as `Error: <message>`, and the messages are specific en
 | `<variable> is defined in both <path> and <path>` | the same variable set twice |
 | `<path> exists, but was not generated by this script (it has no <marker> file). Move it away, or pass another --dst-group-vars-path` | a hand-made `group_vars/mash_servers/` |
 
-A component change is additionally covered by four hooks: `check-components` (the check above), `update-supported-services` (regenerates the tables in `docs/supported-services.md`), `check-components-jinja` (parses every string value in component YAML with Jinja2), and `check-components-user-variables`. ansible-lint does not run on `components/` at all.
+A component change is additionally covered by four hooks: `check-components` (the check above), `update-supported-services` (regenerates the tables in `docs/supported-services.md`), `check-components-jinja` (parses every string value in component YAML with Jinja2, skipping `!unsafe`-tagged values and rejecting empty YAML files), and `check-components-user-variables` (rejects any top-level key in `wiring.yml` or `with/*.yml` matching `_(custom|additional_labels|additional_variables)$`). ansible-lint does not run on `components/` at all.
 
 ## Changelog policy
 

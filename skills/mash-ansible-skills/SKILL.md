@@ -2,11 +2,11 @@
 name: mash-ansible-skills
 description: Create, review, and debug MASH (Mother-of-All-Self-Hosting) playbook components and standalone MASH-style Ansible role repos — `components/*/component.yml`, `wiring.yml`, `with/*.yml`, the service page `components/*/README.md`, and the role's own defaults, tagged `tasks/`, systemd unit and `validate_config.yml`. Use whenever the user mentions the MASH playbook, `mash-playbook`, component wiring, `activation_prefix`, `accepts`/`inject`, `group_vars/mash_servers`, `supported-services.md`, MASH tags (`setup-all`, `install-all`, `setup-SERVICE`, `install-SERVICE`, `start`, `stop`), `just install-service`, `just run-tags`, `devture_systemd_docker_base`, `systemd_service_manager`, or `restart_necessary`; and whenever the task is to add, wire, upgrade, or document a Docker-based service in a self-hosted Ansible playbook, even if no MASH term is named.
 license: AGPL-3.0-or-later
-compatibility: ansible-core 2.15.1+ (2.19+ recommended, because before 2.19 disabled inject entries are still evaluated); just and mise (prek pinned in mise.toml); Docker and systemd on target hosts. Each role repo carries its own mise and pre-commit config.
+compatibility: ansible-core 2.15.1+ (2.19+ recommended for lazy inject evaluation and strict boolean conditionals; 2.21+ requires pre-confirmed SSH host keys and ssh-agent); just and mise (prek pinned in mise.toml); Docker and systemd on target hosts. Each role repo carries its own mise and pre-commit config.
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
-  sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@d18977c4 (service docs moved into components/; docs/developer-documentation.md is the component and role contract in prose)
-  version: "2.0.1"
+  sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@6191c489 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
+  version: "2.1.0"
   alignment_check: scripts/check-playbook-alignment.py
 ---
 
@@ -14,13 +14,20 @@ metadata:
 
 The MASH playbook (`mother-of-all-self-hosting/mash-playbook`) consumes separately maintained Ansible role repos; it never holds a service's role source. Each role is wired in by exactly one *component*: the directory `components/<role>/`, which pins the role, sets the playbook-side defaults for it, wires it to other components, and documents it.
 
-So every task belongs to one of three places. Pick the place first, because a change in the wrong one is silently inert:
+Every task belongs to one of three places. Pick the place first, because a change in the wrong one is silently inert:
 
 | Place | Holds |
 | --- | --- |
-| Role repo (`ansible-role-<svc>`) | defaults, tagged tasks, templates, systemd unit, `validate_config.yml`, the role's own `docs/` |
+| Role repo (`ansible-role-<svc>`) | defaults, tagged tasks, templates, systemd unit, `validate_config.yml`, staleness check, the role's own `docs/` |
 | Component `components/<role>/` | role pin, playbook defaults, cross-component wiring, the service page |
 | Playbook-wide (`docs/`, `CHANGELOG.md`, `roles/mash/`) | install/upgrade/just/tag documentation, removals and admin actions, the in-repo base roles |
+
+Variables flow across four Ansible precedence layers, lowest to highest:
+
+1. Role `defaults/main.yml` — sets `<svc>_enabled: true` and role defaults (standalone role runs enabled).
+2. Playbook generated `group_vars/mash_servers/<role>/` (`wiring.yml`, `with/*.yml`, `injected.yml`) — overrides to `<svc>_enabled: false` and wires playbook paths, networks, databases, and Traefik.
+3. Inventory `host_vars/<host>/vars.yml` and `group_vars/` — operator overrides (`<svc>_enabled: true`, hostnames, secrets); this is the layer `activation_prefix` scans.
+4. `--extra-vars` / `-e` — highest runtime precedence, **but ignored by component optimization** (a service enabled only via `-e` is skipped unless `just optimize-disable` is active).
 
 ## Work loop
 
@@ -34,6 +41,35 @@ just run-tags install-<svc>,start    # raw tags, no implicit start
 ```
 
 Iterate by symlinking the checkout into `roles/galaxy/<name>`, which the playbook never replaces or deletes; `just roles --force` resets a role edited in place ([playbook operations](references/playbook-operations.md)).
+
+## Task workflows
+
+### Add a new service component
+
+1. Read the role's `defaults/main.yml` first — never guess variable names, because unknown variables are silently ignored.
+2. Create `components/<role>/` with `component.yml` (`description`, `docs`, `activation_prefix`, `inject`), `requirements.yml` (exact single pin with `name: <role>`), `wiring.yml` (baseline block + Traefik/network/service `_auto` wiring), any needed `with/<other>.yml` overlays (`traefik.yml`, `postgres.yml`, `mariadb.yml`, `exim_relay.yml`, `hubsite.yml`), and `README.md`.
+3. Add an SPDX header to every new file except `requirements.yml` (exempted by `REUSE.toml`).
+4. Run `bin/optimize.py --components-path=components --check` and `just prek-run-on-all` (which also regenerates `docs/supported-services.md`). Do not add a `CHANGELOG.md` entry.
+
+### Bump a role version
+
+1. Diff the upstream role's `defaults/main.yml` and `tasks/validate_config.yml` between the old and new tags.
+2. Update `version:` in `components/<role>/requirements.yml`.
+3. Update `components/<role>/wiring.yml`, `with/*.yml`, and `component.yml` for any renamed, removed, or newly required role variables, and update `components/<role>/README.md` if configuration changed.
+4. Skip `CHANGELOG.md` when the role's `validate_config.yml` already fails with an actionable error; add a `CHANGELOG.md` entry only when an administrator must take manual action (data migration, backup, or an unhandled inventory change).
+5. Run `just prek-run-on-all`.
+
+### Write or update a MASH role
+
+1. Start from a recent upstream reference role (`ansible-role-echoip` for single-unit, `ansible-role-miniflux` for Postgres-backed, `ansible-role-zammad` for multi-unit) rather than inventing a layout from scratch ([role repo](references/role-repo.md)).
+2. Default new original role files to `AGPL-3.0-or-later` using REUSE/SPDX metadata; preserve existing licenses and third-party notices rather than relicensing them. Add the license text and `REUSE.toml` annotations required for a passing REUSE check.
+3. Implement `defaults/main.yml` (including `# Project source code URL: <actual upstream application source URL>`, image chain, `_default`+`_auto`+`_custom` lists, Traefik labels, cleanup command, `<svc>_restart_necessary: false`), tagged `tasks/main.yml`, `tasks/validate_config.yml`, `tasks/install.yml` (dual-method image pull & network creation, `tasks/util/determine_container_staleness.yml`, and full `<svc>_restart_necessary` fact), `tasks/uninstall.yml` (stops and disables the unit before removing it), and `templates/{env,labels,systemd/<svc>.service}.j2`.
+4. Pin `prek` in `mise.toml`; configure `.pre-commit-config.yaml` to install a `pre-commit` hook and ensure formatting/lint hooks run at the `pre-commit` stage (do not copy a pre-push-only setting). Install the mise-backed hook, run `just prek-run-on-all`, fix failures, and submit only when the configured checks pass (`ansible-lint` uses the `production` profile).
+5. Symlink into a playbook checkout's `roles/galaxy/<role>` to test real installation against a disposable host.
+
+### Extend a playbook locally without forking
+
+Place custom components under `inventory/components/<name>/` using the same closed file set and `component.yml` schema, choosing a name that does not collide with any playbook component (`ansible.cfg` ignores `^components$` as an inventory source). Use `./roles/<role>` in `setup.entry` with explicit tags and `when:` ([component contract](references/component-contract.md)).
 
 ## Where documentation lives
 
@@ -62,7 +98,7 @@ Full detail, including every failure message: [component contract](references/co
 The component can only wire variables the role already has. A single-service role must expose, at minimum:
 
 - `<svc>_enabled`, `<svc>_identifier`, `<svc>_base_path`, `<svc>_uid` and `<svc>_gid` (default `""`, so `validate_config.yml` fails loudly when unset).
-- `<svc>_restart_necessary`, computed with `set_fact` during install; the component passes it to the service manager.
+- `<svc>_restart_necessary`, computed with `set_fact` at the end of `tasks/install.yml` from support files, image pull/build, network creation, systemd unit changes, and container staleness (`tasks/util/determine_container_staleness.yml`); the component passes it to the service manager.
 - `<svc>_systemd_required_services_list` and `<svc>_systemd_wanted_services_list`, each as `_default` + `_auto` + `_custom`.
 - `<svc>_container_additional_networks` (`_auto` + `_custom`), `<svc>_container_network`, the `<svc>_container_labels_traefik_*` family, and the `<svc>_container_image*` chain ending in `<svc>_container_image_registry_prefix_upstream_default`.
 - If it talks to a database, the `<svc>_database_*` family: the role owns `_name`, `_username` and `_socket_enabled`; the playbook supplies `_hostname`, `_port`, `_password`, `_sslmode` and `_socket_path_host` from `with/postgres.yml` or `with/mariadb.yml`.
@@ -114,14 +150,28 @@ The role owns its tags; the generated `setup.yml` entry carries none, so an unta
 
 ## Never
 
-- Never start, stop, restart or enable a service from a role: no `systemctl`, no `docker restart`, no restart handlers. Set `<svc>_restart_necessary` and let `systemd_service_manager` (priority 9010) act on it.
+- Never start, stop, restart or enable a service from `tasks/install.yml`: no `systemctl`, no `docker restart`, no restart handlers. Compute `<svc>_restart_necessary` (including container staleness) and let `systemd_service_manager` (priority 9010) act on it. Stopping and disabling a unit belongs only in `tasks/uninstall.yml` via `ansible.builtin.service` (`state: stopped`, `enabled: false`, `daemon_reload: true`) before removing the unit file.
 - Never write a secret as plaintext. Derive per-service secrets by hashing `mash_playbook_generic_secret_key`, which may rotate.
 - Never edit `requirements.yml`, `setup.yml` or `group_vars/mash_servers/` at the playbook root, or the generated tables in `docs/supported-services.md` (between their markers); they are regenerated from the components. Change the component's `docs` row instead; the page's prose around the tables is not generated.
 - Never set a role's `*_custom`, `*_additional_labels` or `*_additional_variables` variables; a hook rejects it, and they exist for the user.
 - Never introduce a playbook variable named after a role. Playbook-owned switches are `mash_playbook_*`, so they are not mistaken for the role's.
 - Never hardcode `/etc/systemd/system` or `/usr/bin/docker`; use `devture_systemd_docker_base_systemd_path` and `devture_systemd_docker_base_host_command_docker`.
+- Never write implicit truthy conditionals in `when`, `changed_when`, `failed_when` or `until` (ansible-core 2.19+ errors on non-boolean results); cast with `| bool` or compare explicitly (e.g. `| length > 0`).
 - Never wrap a role in an Ansible collection for MASH; roles are pinned git repos referenced as `galaxy/<name>` or `mash/<name>`, and MASH roles do not ship `meta/argument_specs.yml`.
 - Never hard-wrap prose, and never treat a service page as a release changelog.
+
+## Wrong vs right
+
+| Wrong | Right |
+| --- | --- |
+| `notify: Restart <svc>` or `ansible.builtin.service: state: started` in `install.yml` | Compute `<svc>_restart_necessary` (including `<svc>_container_stale`) and inject into `systemd_service_manager.services` |
+| Omit stopping the unit in `uninstall.yml` | In `uninstall.yml`, stop and disable via `ansible.builtin.service` (`state: stopped`, `enabled: false`, `daemon_reload: true`), then delete the unit |
+| `mode: 0640` or omit `mode:` on `file`/`template` | `mode: "0640"` (quoted 4-digit string; satisfies `risky-file-permissions` and `.yamllint` `octal-values`) |
+| `when: "{{ foo_enabled }}"` or `when: foo_list` | `when: foo_enabled \| bool` and `when: foo_list \| length > 0` |
+| `<svc>_container_additional_networks_custom:` in `wiring.yml` | `<svc>_container_additional_networks_auto:` (keep `*_custom` free for users) |
+| Inject `postgres.managed_databases` without `with/postgres.yml` | Ship both in the same change so `<svc>_database_hostname` and friends are defined |
+| `docs/configuring-<svc>.md` inside the playbook repo | `components/<role>/README.md` in the playbook; `docs/configuring-<svc>.md` only in the role repo |
+| `just install-service <svc> -e <svc>_enabled=true` | Set `<svc>_enabled: true` in `inventory/host_vars/<host>/vars.yml` (or run `just optimize-disable`) |
 
 ## Multi-service roles
 
