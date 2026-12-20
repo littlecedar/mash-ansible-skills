@@ -2,7 +2,7 @@
 
 A MASH role is a standalone Ansible role in its own git repository, pinned by one component. This file covers the role-side contract: what the repository contains, how tasks are organised and tagged, which variables the playbook expects, how the container becomes a systemd unit, and where validation and documentation belong. Back to [the skill](../SKILL.md).
 
-Reference implementations, in increasing complexity: upstream `mother-of-all-self-hosting/ansible-role-echoip` (single service), `ansible-role-zammad` (several units), `ansible-role-nextcloud-talk-hpb` (several units plus a self-built image). `docs/developer-documentation.md` in the playbook documents the same tree for contributors.
+Reference implementations, in increasing complexity: upstream `mother-of-all-self-hosting/ansible-role-echoip` (single service) and `ansible-role-zammad` (several units), plus the local `littlecedar/ansible-role-mash-nextcloud-talk-hpb` (several units plus self-built images). `docs/developer-documentation.md` in the playbook documents the same tree for contributors.
 
 ## Repository tree
 
@@ -22,7 +22,7 @@ LICENSES/
 REUSE.toml
 ```
 
-Expected by convention — what every recent MASH role has, and what a new one should start with:
+Documented by the playbook's developer guide (`docs/developer-documentation.md:62-99`) as the role convention; a new role should start with them, but recent roles vary:
 
 ```txt
 docs/configuring-<service>.md
@@ -39,6 +39,8 @@ mise.toml
 .github/workflows/pre-commit.yml
 ```
 
+Observed variance in the local roles: `ansible-role-mash-nextcloud-talk-hpb` and `ansible-role-mash-nats` have no `justfile`, `mise.toml`, `autotag.yml` or `pre-commit.yml`; `ansible-role-mash-zammad` has no `.github/` directory at all, and keeps an extra `tasks/remove_service.yml`. All three set `default_install_hook_types: [pre-push]` in `.pre-commit-config.yaml` and have no `tasks/util/determine_container_staleness.yml`.
+
 Optional, role-specific: `molecule/` (with `molecule/shared/` for reused converge playbooks), `filter_plugins/`, image-build fixtures (`Dockerfile`, `conf.d/`, `scripts/`), extra task files for multi-unit roles.
 
 Two things that do not belong: `meta/argument_specs.yml` (no MASH role has one) and role-side `requirements.yml` (the base roles are pulled in by the playbook, not by the role).
@@ -51,9 +53,11 @@ Do not overwrite existing copyright/license notices or relicense copied third-pa
 
 ## Git hooks and linting
 
-Pin `prek` in the role's `mise.toml` and define the formatting, license, and lint checks in `.pre-commit-config.yaml`. Configure `default_install_hook_types: [pre-commit]` (additional hook types are optional), and ensure the checks intended to protect commits are eligible for the `pre-commit` stage. `default_install_hook_types` controls which Git shims are installed; it does not change a hook's `stages`. Do not copy a pre-push-only configuration: a pre-push shim or hook stage does not protect commits.
+Upstream convention is to pin `prek` in the role's `mise.toml` and define the formatting, license, and lint checks in `.pre-commit-config.yaml`. Configure `default_install_hook_types: [pre-commit]` (additional hook types are optional), and ensure the checks intended to protect commits are eligible for the `pre-commit` stage. `default_install_hook_types` controls which Git shims are installed; it does not change a hook's `stages`. A pre-push shim or hook stage does not protect commits.
 
-Use the role's mise-backed install recipe (the reference roles call it `just prek-install-git-pre-commit-hook`) so Git invokes the pinned `prek` through mise. Before submitting, run `just prek-run-on-all` and resolve every failure; this checks all files and catches problems that the staged-file hook may not see. `.pre-commit-config.yaml` is the source of truth for the hooks actually run; include REUSE and `ansible-lint` with `profile: production`, plus the role's configured formatting and documentation checks. A successful role hook run is required even if a playbook-level check also passes.
+Use the role's mise-backed install recipe (the playbook and upstream roles call it `just prek-install-git-pre-commit-hook`) so Git invokes the pinned `prek` through mise. Before submitting, run `just prek-run-on-all` and resolve every failure; this checks all files and catches problems that the staged-file hook may not see. `.pre-commit-config.yaml` is the source of truth for the hooks actually run; include REUSE and `ansible-lint` with `profile: production`, plus the role's configured formatting and documentation checks. A successful role hook run is required even if a playbook-level check also passes.
+
+Observed variance: the local `ansible-role-mash-nextcloud-talk-hpb`, `ansible-role-mash-nats`, and `ansible-role-mash-zammad` roles set `default_install_hook_types: [pre-push]` (checks block pushes, not commits) and have no `justfile` or `mise.toml`; they run the hook tools directly or in CI. Match the repository's existing tooling when editing one of these; for a new role, prefer the pre-commit convention above and install the mise-backed hook.
 
 ## tasks/
 
@@ -503,11 +507,24 @@ Declaring those as `dependencies:` is a hazard: the playbook installs them under
 ## Tooling
 
 - Molecule: docker driver, `geerlingguy/docker-*` images, `molecule/shared/` for converge playbooks reused across scenarios, `MOLECULE_DISTRO` to pick the image. Upstream is explicit that a green Molecule run proves the role works, not that the playbook can install the service — that needs a real run against a wired component. Do not invent tests that cannot be run.
-- prek, pinned in `mise.toml` and driven by a `justfile` that mirrors the playbook's (`just prek-run-on-all`, `just prek-run-on-staged`). Hook set: the standard pre-commit-hooks, `markdownlint`, `codespell`, `reuse`, `ansible-lint`, `renovate-config-validator`.
+- Upstream convention: `prek` pinned in `mise.toml` and driven by a `justfile` that mirrors the playbook's (`just prek-run-on-all`, `just prek-run-on-staged`); hook set: the standard pre-commit-hooks, `markdownlint`, `codespell`, `reuse`, `ansible-lint`, and `renovate-config-validator` where the repo carries `.github/renovate.json`. Local variance: `ansible-role-mash-nextcloud-talk-hpb` and `ansible-role-mash-nats` run the checks from `pre-push` hooks and GitHub workflows (plus shellcheck) without `justfile`/`mise.toml`; `ansible-role-mash-zammad` has no `mise.toml` or workflows.
 - `.ansible-lint`: `profile: production`, `skip_list: [yaml[line-length]]`, `offline: true`.
 - `.yamllint.yml`: `line-length: disable`, `empty-lines: {max: 1}`.
 - REUSE: an SPDX header on every file, including templates (`{# ... #}` for Jinja) and shell scripts; `REUSE.toml` covers generated or non-copyrightable files.
 - Python plugins: only where the role ships `filter_plugins/` or `module_utils/`, and then typed and documented. There is no ruff, mypy or pydoclint gate in the MASH roles, so do not add or claim one.
+
+## Audit pitfalls
+
+These are the recurring defects in MASH-style roles; check for each during review:
+
+- `lookup('vars', name, default='') | string` turns YAML null into the four-character string `"None"` (length 4), so a `length == 0` required-variable check passes; test for null explicitly.
+- Raw Jinja truthiness (`{% if var %}`, `{{ var | to_json }}`) treats the string `"false"` (for example from `-e flag=false`) as true and can render `True` where the image compares an exact string; cast with `| bool` or compare exact values, and probe with string extra-vars as well as YAML booleans.
+- `community.docker.docker_image_pull` ignores `devture_systemd_docker_base_container_image_pull_method`; implement both the `ansible-module` and `command` branches described under `tasks/install.yml`.
+- Disabling a service by deleting its unit file leaves the running service and its enabled symlinks behind, and uninstall then sees no unit file to stop. Stop and disable with `ansible.builtin.service` (`state: stopped`, `enabled: false`, `daemon_reload: true`) before removing the unit; an uninstall stop that omits `enabled: false` leaves dangling wants symlinks.
+- A `Type=oneshot` + `RemainAfterExit=yes` unit is `active (exited)`; Ansible `service_facts` only reports `running` when the SUB state is `running`, so MASH's up-verification treats a oneshot init as stopped.
+- Render environment values as the exact strings the image compares: `POSTGRESQL_DB_CREATE` is compared to the literal `"true"`, so a YAML boolean rendered as `True` is ineffective (`zammad_database_db_create` is left empty by default in `ansible-role-mash-zammad/defaults/main.yml:106-109` and conditionally emitted at `templates/env.j2:15-16`); Zammad's HTTP scheme variable is `ZAMMAD_HTTP_TYPE=https` (`templates/env.j2:38`, `defaults/main.yml:77-79`), not `NGINX_SERVER_SCHEME`.
+- Secret-bearing environment templates need `no_log: true` on tasks that could print them, or a separate secret file.
+- Standalone role docs must name the implicit `devture_playbook_help_*` and `devture_systemd_docker_base_*` variables, the `community.docker` collection, and the service-manager start step.
 
 ## Definition of done
 
@@ -516,7 +533,7 @@ A role is wireable when every item below exists; each is consumed by a named pla
 1. `<svc>_enabled` — `wiring.yml` sets it to `false`, `tasks/main.yml` gates on it, `component.yml`'s `when` reads it.
 2. `<svc>_identifier` — `component.yml` builds `name: "{{ <svc>_identifier }}.service"`.
 3. `<svc>_base_path`, `<svc>_data_path` — `wiring.yml` derives them from `mash_playbook_base_path`.
-4. `<svc>_uid`, `<svc>_gid`, defaulting to `""` — `wiring.yml` maps `mash_playbook_uid`/`_gid`; validation catches an empty value.
+4. `<svc>_uid`, `<svc>_gid`, defaulting to `""` — `wiring.yml` maps `mash_playbook_uid`/`_gid`; validation catches an empty value. Exception: when the image bakes in a non-root user, keep the fixed ids as role defaults and do not wire `mash_playbook_uid`/`_gid`; Zammad sets `zammad_uid: 1000` and `zammad_gid: 1000` (`ansible-role-mash-zammad/defaults/main.yml:19-23`) because the upstream image cannot run as another UID without a rebuild.
 5. `<svc>_restart_necessary`, set by `set_fact` from support files, image pull/build, network creation, systemd unit changes, and `tasks/util/determine_container_staleness.yml` (`<svc>_container_stale`) — `component.yml` passes it to the service manager.
 6. `<svc>_systemd_required_services_list` with `_default`/`_auto`/`_custom` — `wiring.yml` writes `_auto`; use this list when the service cannot start without the peer (Docker, a mandatory database), and `<svc>_systemd_wanted_services_list` when the ordering is only desirable (an optional cache or mailer).
 7. `<svc>_systemd_wanted_services_list` with `_default`/`_auto`/`_custom` — `wiring.yml` writes `_auto` for the mailer.

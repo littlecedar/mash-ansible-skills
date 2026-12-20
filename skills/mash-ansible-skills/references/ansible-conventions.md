@@ -94,14 +94,16 @@ Only relevant where a role ships `filter_plugins/` or `module_utils/`:
 
 ## Lint and gates as they exist
 
-The hook runner is prek, not pre-commit, pinned in `mise.toml` and invoked through `just prek-run-on-staged` or `just prek-run-on-all`. CI runs the latter inside an Arch container.
+The hook runner is prek, not pre-commit, pinned in `mise.toml` (`prek = "0.6.1"` at the pinned playbook commit) and invoked through `just prek-run-on-staged` or `just prek-run-on-all`; CI runs the latter inside a `docker.io/archlinux:base-devel` container (`.github/workflows/pre-commit.yml`).
+
+Pins at the pinned playbook commit (`.pre-commit-config.yaml`): `pre-commit-hooks v6.0.0`, `markdownlint-cli v0.50.1`, `codespell v2.4.3`, `reuse-tool v6.3.0`, `yamllint v1.38.0`, `ansible-lint v26.11.1`, `renovatebot/pre-commit-hooks 45.43.8`; the local hooks declare `pyyaml==6.0.5` and `jinja2==3.1.6`. When running the local hook tools by hand outside `just prek`, use those versions (`uvx 'yamllint==1.38.0'`, `uvx --from 'reuse==6.3.0' reuse lint`); run throwaway Python checks with `uv run --no-project --with ...` or a venv outside the checkout so no `.venv` or `uv.lock` appears in the playbook.
 
 | Hook | Scope | Catches |
 | --- | --- | --- |
 | `check-added-large-files`, `check-case-conflict`, `check-merge-conflict`, `check-json`, `check-toml`, `check-shebang-scripts-are-executable`, `mixed-line-ending`, `trailing-whitespace`, `end-of-file-fixer` | all tracked files | file hygiene and LF line endings |
 | `detect-private-key` | all tracked files | committed private keys; the only secret scan |
 | `markdownlint` | Markdown | structure; line length, inline HTML, link fragments and descriptive link text are disabled |
-| `codespell` | all tracked files | typos, with a small ignore list |
+| `codespell` | all tracked files | typos (the playbook config passes no ignore list) |
 | `reuse` | all tracked files | missing SPDX headers; `REUSE.toml` covers exemptions |
 | `yamllint` | all YAML | style per `.yamllint` |
 | `ansible-lint` | `roles/mash/` only | task and role problems in `production` profile; `components/` is never linted |

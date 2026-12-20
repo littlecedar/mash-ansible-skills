@@ -97,6 +97,16 @@ The playbook never replaces, updates or deletes a role that is a symlink or cont
 
 `run/` holds state the playbook needs between runs (optimization flag, checksums of installed roles). `var/` holds disposable tool data (mise, prek, test scratch). Deleting `var/` is safe; deleting `run/` changes behaviour.
 
+## Verifying a component without running Ansible
+
+`bin/optimize.py` validates and renders a component from a scratch inventory with no host contact:
+
+1. Create a scratch inventory (`host_vars/<host>/vars.yml`) holding `mash_playbook_generic_secret_key`, the parent components enabled (`postgres_enabled: true`, `mash_playbook_reverse_proxy_type: traefik`), and `<name>_enabled: true`.
+2. Run `bin/optimize.py --components-path=components --inventory-path <scratch> --playbook-path <playbook> --dst-requirements-yml-path <out>/requirements.yml --dst-setup-yml-path <out>/setup.yml --dst-group-vars-path <out>/group_vars/mash_servers`; `--check` alone prints `<n> components are valid`.
+3. Assert the outputs: `setup.yml` runs `galaxy/<name>` at its priority (name-sorted among peers at 1000), root `requirements.yml` carries the pinned `src`/`version`/`name`, `group_vars/mash_servers/<name>/wiring.yml` and each applicable `with/<dep>.yml` exist, and the provider's `group_vars/mash_servers/<provider>/injected.yml` holds the injected entries plus the filtered `<into>` variable.
+4. Prove activation negatively: remove only the `<prefix>*` variables from the scratch inventory (keep parent-component variables), regenerate into a second output directory, and assert `<name>` appears in none of the generated files.
+5. Render optional-dependency expressions with `jinja2.StrictUndefined` for all dependencies shared, an external database, and a dedicated cache; Jinja `and` short-circuits, so disabled-component variables must stay defined or defaulted. A shared Postgres still contributes its network — the empty-network case applies only to an external database.
+
 ## Playbook-level tests
 
 `tests/optimize/` copies the real `justfile`, `bin/optimize.py` and the real components into a scratch tree and exercises `bin/optimize.py` through the actual recipes — including negative fixtures that must fail — so it doubles as a check that every shipped component is valid. `tests/install_roles/` covers `bin/install-roles.py`, and `tests/ansible_python/` covers `bin/ansible-python.sh`.

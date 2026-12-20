@@ -114,6 +114,21 @@
         "Uses the mise-backed prek installation recipe to install the configured Git hook",
         "Runs just prek-run-on-all and requires all configured checks, including ansible-lint, to pass before submission"
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "A new component in my MASH playbook fork wraps a role that needs a Valkey cache and runs as a fixed UID 1000 image. It has no with/valkey.yml overlay. How should the component README document Valkey, what should wiring.yml avoid, and which role-contract pitfalls must the validation and audit cover?",
+      "expected_output": "Valkey and Redis have no with/ overlay; the component README documents dedicated and shared instances using _redis_hostname plus user-owned _container_additional_networks_custom and _systemd_required_services_list_custom, and does not repeat a shared network the wiring already connects. The role keeps the image-baked UID/GID fixed, validates nulls correctly, renders exact environment strings for the image, and avoids the documented MASH role pitfalls.",
+      "expectations": [
+        "States that there is no with/valkey.yml or with/redis.yml overlay; valkey and redis are ordinary components injecting into systemd_service_manager at priority 750",
+        "Documents dedicated and shared Valkey setups in the service README using <svc>_redis_hostname, user-owned _container_additional_networks_custom and _systemd_required_services_list_custom (the latter two must not be set in wiring.yml or with/*.yml)",
+        "Warns that a duplicate docker network connect fails when the wiring already attaches the shared Valkey network, because the role's command has no || true",
+        "States that a shared Postgres still contributes its network, so an empty additional-network list applies only to an external database",
+        "Keeps fixed uid/gid defaults for an image with a baked-in user (Zammad uses zammad_uid: 1000 and zammad_gid: 1000) instead of wiring mash_playbook_uid/gid",
+        "Flags that lookup('vars', name, default='') | string turns a null value into the four-character string \"None\" and passes length checks",
+        "Flags raw Jinja truthiness and exact environment comparisons: ZAMMAD_HTTP_TYPE is the Zammad HTTP scheme variable (not NGINX_SERVER_SCHEME), and POSTGRESQL_DB_CREATE must render the literal true rather than True",
+        "Notes that Type=oneshot with RemainAfterExit=yes reports active (exited), which Ansible service_facts treats as stopped"
+      ]
     }
   ]
 }

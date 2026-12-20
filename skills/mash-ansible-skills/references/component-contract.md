@@ -2,7 +2,7 @@
 
 What a directory under `components/` may contain, what each file does, and what the playbook checks before it will use it. Read this before creating or editing a component. Back to [the skill](../SKILL.md).
 
-Ground truth: the upstream playbook at commit `6191c489`. Component structure is validated by `bin/optimize.py`; `docs/developer-documentation.md` documents the same rules in prose.
+Ground truth: the upstream playbook at commit `260d4fe8a4ae58cefebec58948e5de55f3b420e4`. Component structure is validated by `bin/optimize.py`; `docs/developer-documentation.md` documents the same rules in prose.
 
 ## Pipeline
 
@@ -40,7 +40,7 @@ Every file except `requirements.yml` needs its own SPDX header; `REUSE.toml` exe
 
 ## component.yml
 
-Six top-level keys, no others.
+Six top-level keys, no others; `description` is mandatory even when `docs` is omitted (`bin/optimize.py --check` fails with an error saying the path needs a `description` when it is missing or empty).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ inject:
         when: "{{ miniflux_enabled and (miniflux_database_hostname == postgres_connection_hostname or miniflux_database_socket_enabled) }}"
 ```
 
-- `groups: [mash, <name>]` is what lets `just install-service <name>` start only this service's group; `priority: 2000` places an ordinary service after the shared services. The group is the dashed component directory name — the string `just list-services-all` prints and `just install-service` uses for both tag and group.
+- `groups: [mash, <name>]` is what lets `just install-service <name>` start only this service's group; `priority: 2000` places an ordinary service after the shared services. The service-manager priority is separate from the component's `setup` priority: shared providers inject earlier (`container_socket_proxy` 200, `traefik` 250, `postgres`/`mariadb`/`paradedb` 500, `valkey`/`redis` 750), ordinary services use 2000 and a few components use later values (2100 for `changedetection` and `gitlab_runner`, 2500 for `docker_registry`, `netbox` and `nextcloud`, 5000 for backups). The group is the dashed component directory name — the string `just list-services-all` prints and `just install-service` uses for both tag and group.
 - A database entry reads variables from both sides: `<svc>_database_name`, `_username` and `_socket_enabled` come from the role's defaults, while `_hostname`, `_port`, `_password`, `_sslmode` and `_socket_path_host` come from `with/<engine>.yml`. If the role names them differently, the entry cannot be written at all.
 - Because the `when` reads `<svc>_database_hostname` and `<svc>_database_socket_enabled`, injecting a database entry and shipping `with/<engine>.yml` are one change, not two: no component in the tree injects a database entry without the overlay that defines those variables. The alternative — leaving the overlay out and hoping the role defaults them — is what silently breaks the entry once the engine is enabled.
 - Omitting `when` is legal and becomes `when: True`. Keep an explicit `when: "{{ <svc>_enabled }}"` anyway, so the condition is visible.
@@ -308,6 +308,15 @@ In `wiring.yml`, add `exim_relay` to `*_systemd_wanted_services_list_auto` (soft
 <svc>_config_mailer_protocol: "{{ 'smtp' if exim_relay_enabled else '' }}"
 ```
 
+### Valkey and Redis overlays
+
+Valkey and Redis are ordinary components (`components/valkey/component.yml` and `components/redis/component.yml`, each injecting into `systemd_service_manager` at priority 750). There is no `with/valkey.yml` or `with/redis.yml` overlay, and wiring does not set a shared hostname; the service component's `README.md` documents both a dedicated instance and a shared instance, as `components/barassistant/README.md:95-261` does:
+
+- Dedicated: a supplementary host runs `valkey_enabled: true` with its own `mash_playbook_service_identifier_prefix` and `mash_playbook_service_base_directory_name_prefix`; the main host sets `<svc>_redis_hostname: mash-<svc>-valkey`, `<svc>_<unit>_container_additional_networks_custom: ["mash-<svc>-valkey"]`, and `<svc>_<unit>_systemd_required_services_list_custom: ["mash-<svc>-valkey.service"]`.
+- Shared: the inventory sets `valkey_enabled: true`, `<svc>_redis_hostname: "{{ valkey_identifier }}"`, `<svc>_<unit>_container_additional_networks_custom: ["{{ valkey_identifier }}"]`, and `<svc>_<unit>_systemd_required_services_list_custom: ["{{ valkey_identifier }}.service"]`.
+
+`_container_additional_networks_custom` and `_systemd_required_services_list_custom` are user-owned; `bin/check-components-user-variables.py` rejects setting them from `wiring.yml` or `with/*.yml`. If a component's wiring auto-adds the shared Valkey network when `<svc>_redis_hostname == valkey_identifier`, the README must not also tell users to add that network: the role's `docker network connect` has no `|| true`, so a duplicate network fails every unit. A shared Postgres still contributes its network — an empty additional-network list applies only when the database is external.
+
 ### Hubsite overlay (optional)
 
 Only for browsable web applications worth a card on Hubsite: add `inject.hubsite.services` in `component.yml` and define the playbook-owned `mash_playbook_hubsite_service_<svc>_*` variables in `with/hubsite.yml` (never `hubsite_service_*`, which fails `playbook_migration`):
@@ -426,7 +435,7 @@ Standard `vars.yml` configuration block for `## Configuration`:
 
 ## docs/supported-services.md
 
-The component declares its row: `docs: {name, url, section}`. `bin/optimize.py --update-supported-services=docs/supported-services.md` regenerates the three tables (`foss`, `system`, `non-free`) between their markers, and the `update-supported-services` pre-commit hook runs it on every commit. Never edit the page: a hand edit is overwritten. `docs` requires a `README.md` beside it, because the table links to it.
+The component declares its row: `docs: {name, url, section}`. `bin/optimize.py --update-supported-services=docs/supported-services.md` regenerates the three tables (`foss`, `system`, `non-free`) between their markers, and the `update-supported-services` pre-commit hook runs it on every commit. Never hand-edit the tables: they are overwritten; the prose around the markers is preserved. `docs` requires a `README.md` beside it, because the table links to it.
 
 ## Components in the inventory
 
@@ -463,7 +472,10 @@ hooks_enabled: false
 | `requirements.yml` (root) | `bin/optimize.py` | gitignored |
 | `setup.yml` | `bin/optimize.py` | gitignored |
 | `group_vars/mash_servers/` | `bin/optimize.py` | gitignored, carries a `.generated` marker |
+| `group_vars/mash_servers/<provider>/injected.yml` | `bin/optimize.py` | generated for every provider that declares `accepts`: defines `mash_playbook_injected_<into>` (raw entries, each `when` defaulted to `True`) and `<into>` (that list filtered by `selectattr('when')`, with `when` stripped) |
 | `roles/galaxy/` | `bin/install-roles.py` | gitignored |
+
+Generator parsing details confirmed in `bin/optimize.py`: YAML is loaded with a SafeLoader that accepts `!vault` tags (their values read as null) when scanning inventory variable names; `wiring.yml` and `with/*.yml` are copied verbatim into `group_vars/`, so comments survive and a leading `---` is optional; the generated `group_vars/mash_servers/` directory always carries a `.generated` marker and refuses to overwrite a populated directory without one.
 
 ## Validation
 
@@ -503,6 +515,8 @@ Every failure is printed as `Error: <message>`, and the messages are specific en
 | `<path> exists, but was not generated by this script (it has no <marker> file). Move it away, or pass another --dst-group-vars-path` | a hand-made `group_vars/mash_servers/` |
 
 A component change is additionally covered by four hooks: `check-components` (the check above), `update-supported-services` (regenerates the tables in `docs/supported-services.md`), `check-components-jinja` (parses every string value in component YAML with Jinja2, skipping `!unsafe`-tagged values and rejecting empty YAML files), and `check-components-user-variables` (rejects any top-level key in `wiring.yml` or `with/*.yml` matching `_(custom|additional_labels|additional_variables)$`). ansible-lint does not run on `components/` at all.
+
+Negative activation proof: generate once from an inventory that sets a `<prefix>*` variable together with the parent-component variables, then remove only the `<prefix>*` variables (keeping parent variables such as `mash_playbook_reverse_proxy_type` and `nextcloud_hostname`), regenerate into a second output directory, and assert the component appears in none of `requirements.yml`, `setup.yml`, or `group_vars/mash_servers/`. This proves `activation_prefix` works without disabling the parent components.
 
 ## Changelog policy
 

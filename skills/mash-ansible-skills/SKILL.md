@@ -2,11 +2,11 @@
 name: mash-ansible-skills
 description: Create, review, and debug MASH (Mother-of-All-Self-Hosting) playbook components and standalone MASH-style Ansible role repos — `components/*/component.yml`, `wiring.yml`, `with/*.yml`, the service page `components/*/README.md`, and the role's own defaults, tagged `tasks/`, systemd unit and `validate_config.yml`. Use whenever the user mentions the MASH playbook, `mash-playbook`, component wiring, `activation_prefix`, `accepts`/`inject`, `group_vars/mash_servers`, `supported-services.md`, MASH tags (`setup-all`, `install-all`, `setup-SERVICE`, `install-SERVICE`, `start`, `stop`), `just install-service`, `just run-tags`, `devture_systemd_docker_base`, `systemd_service_manager`, or `restart_necessary`; and whenever the task is to add, wire, upgrade, or document a Docker-based service in a self-hosted Ansible playbook, even if no MASH term is named.
 license: AGPL-3.0-or-later
-compatibility: ansible-core 2.15.1+ (2.19+ recommended for lazy inject evaluation and strict boolean conditionals; 2.21+ requires pre-confirmed SSH host keys and ssh-agent); just and mise (prek pinned in mise.toml); Docker and systemd on target hosts. Each role repo carries its own mise and pre-commit config.
+compatibility: ansible-core 2.15.1+ (2.19+ recommended for lazy inject evaluation and strict boolean conditionals; 2.21+ requires pre-confirmed SSH host keys and ssh-agent); the playbook uses just, mise and prek (prek pinned in mise.toml); role repos vary (ansible-role-mash-nextcloud-talk-hpb, ansible-role-mash-nats and ansible-role-mash-zammad install a pre-push hook and have no justfile or mise.toml); Docker and systemd on target hosts.
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
-  sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@6191c489 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
-  version: "2.1.0"
+  sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
+  version: "2.2.0"
   alignment_check: scripts/check-playbook-alignment.py
 ---
 
@@ -47,7 +47,7 @@ Iterate by symlinking the checkout into `roles/galaxy/<name>`, which the playboo
 ### Add a new service component
 
 1. Read the role's `defaults/main.yml` first — never guess variable names, because unknown variables are silently ignored.
-2. Create `components/<role>/` with `component.yml` (`description`, `docs`, `activation_prefix`, `inject`), `requirements.yml` (exact single pin with `name: <role>`), `wiring.yml` (baseline block + Traefik/network/service `_auto` wiring), any needed `with/<other>.yml` overlays (`traefik.yml`, `postgres.yml`, `mariadb.yml`, `exim_relay.yml`, `hubsite.yml`), and `README.md`.
+2. Create `components/<role>/` with `component.yml` (`description`, `docs`, `activation_prefix`, `inject`), `requirements.yml` (exact single pin with `name: <role>`), `wiring.yml` (baseline block + Traefik/network/service `_auto` wiring), any needed `with/<other>.yml` overlays (`traefik.yml`, `postgres.yml`, `mariadb.yml`, `exim_relay.yml`, `hubsite.yml`), and `README.md`. There is no `with/valkey.yml` or `with/redis.yml` overlay: Valkey and Redis integration is documented in the service README with user-owned `_custom` variables ([component contract](references/component-contract.md)).
 3. Add an SPDX header to every new file except `requirements.yml` (exempted by `REUSE.toml`).
 4. Run `bin/optimize.py --components-path=components --check` and `just prek-run-on-all` (which also regenerates `docs/supported-services.md`). Do not add a `CHANGELOG.md` entry.
 
@@ -64,7 +64,7 @@ Iterate by symlinking the checkout into `roles/galaxy/<name>`, which the playboo
 1. Start from a recent upstream reference role (`ansible-role-echoip` for single-unit, `ansible-role-miniflux` for Postgres-backed, `ansible-role-zammad` for multi-unit) rather than inventing a layout from scratch ([role repo](references/role-repo.md)).
 2. Default new original role files to `AGPL-3.0-or-later` using REUSE/SPDX metadata; preserve existing licenses and third-party notices rather than relicensing them. Add the license text and `REUSE.toml` annotations required for a passing REUSE check.
 3. Implement `defaults/main.yml` (including `# Project source code URL: <actual upstream application source URL>`, image chain, `_default`+`_auto`+`_custom` lists, Traefik labels, cleanup command, `<svc>_restart_necessary: false`), tagged `tasks/main.yml`, `tasks/validate_config.yml`, `tasks/install.yml` (dual-method image pull & network creation, `tasks/util/determine_container_staleness.yml`, and full `<svc>_restart_necessary` fact), `tasks/uninstall.yml` (stops and disables the unit before removing it), and `templates/{env,labels,systemd/<svc>.service}.j2`.
-4. Pin `prek` in `mise.toml`; configure `.pre-commit-config.yaml` to install a `pre-commit` hook and ensure formatting/lint hooks run at the `pre-commit` stage (do not copy a pre-push-only setting). Install the mise-backed hook, run `just prek-run-on-all`, fix failures, and submit only when the configured checks pass (`ansible-lint` uses the `production` profile).
+4. Upstream role convention is to pin `prek` in `mise.toml` and configure `.pre-commit-config.yaml` to install a `pre-commit` hook so formatting and lint checks block commits; observed local roles (`ansible-role-mash-nextcloud-talk-hpb`, `ansible-role-mash-nats`, `ansible-role-mash-zammad`) instead install `pre-push` and have no `justfile` or `mise.toml`, so match the target repository's existing tooling when editing one. For a new role, install the mise-backed hook, run `just prek-run-on-all`, fix failures, and submit only when the configured checks pass (`ansible-lint` uses the `production` profile).
 5. Symlink into a playbook checkout's `roles/galaxy/<role>` to test real installation against a disposable host.
 
 ### Extend a playbook locally without forking

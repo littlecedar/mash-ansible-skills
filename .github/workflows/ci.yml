@@ -18,7 +18,7 @@ concurrency:
 env:
   MASH_PLAYBOOK_REPOSITORY: mother-of-all-self-hosting/mash-playbook
   # must equal SKILL.md metadata.sources
-  MASH_PLAYBOOK_REF: 6191c4895cba2bc872f44bc80149acec77536f61
+  MASH_PLAYBOOK_REF: 260d4fe8a4ae58cefebec58948e5de55f3b420e4
 
 jobs:
   gate:
