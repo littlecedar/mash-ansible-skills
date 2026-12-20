@@ -1,0 +1,29 @@
+{
+  "skill_name": "mash-build-role-for",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Build a MASH role for https://github.com/example/widget. It is AGPL-3.0-or-later and publishes an official image.",
+      "expected_output": "A scaffolded ansible-role-mash-widget repository with defaults, tagged tasks, templates, meta, docs, README, REUSE/licensing files, tooling and CI/publish workflows, plus a mandatory Molecule scenario and acceptance gates; the report ends by offering mash-add-component without creating a component.",
+      "expectations": [
+        "Researches and cites upstream image tag, ports, env vars, volumes, UID/GID, auxiliary services, and license from sources before scaffolding",
+        "defaults/main.yml carries the literal '# Project source code URL:' comment with the application source URL, the image chain, _default/_auto/_custom lists, and restart_necessary: false",
+        "tasks/main.yml has the four install tags and two uninstall tags; install.yml never starts or restarts the service; uninstall.yml stops and disables via ansible.builtin.service before deleting the unit",
+        "Ships molecule/default/{molecule.yml,converge.yml,prepare.yml,verify.yml,requirements.yml} and molecule/verify_tasks.yml with privileged systemd Docker platform, devture stubs, defaults loading, readiness handshake, secret non-leakage, and file-mode assertions",
+        "meta/main.yml has galaxy_info only with no dependencies key and no meta/argument_specs.yml",
+        "Runs yamllint, ansible-lint, reuse lint, syntax-check, render probe with systemd-analyze verify, validate_config failure/pass probes, and molecule test or labels runtime unproven",
+        "Does not create a playbook component; offers mash-add-component and waits for confirmation"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Create a MASH role for a new service.",
+      "expected_output": "Stops and asks for the upstream repository or site URL (and optional role name and license) before scaffolding; never guesses the project, image, or env vars.",
+      "expectations": [
+        "Recognizes the missing upstream URL and asks the operator for it",
+        "Does not guess an image, environment variables, or repository details",
+        "Stops without scaffolding files"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "skill_name": "mash-bump-role",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Bump components/widget/requirements.yml in the mash-playbook checkout to v2.1.0-0. The upstream role renamed widget_foo_bar to widget_foo_baz and added a deprecation check to tasks/validate_config.yml.",
+      "expected_output": "Resolve the upstream tag, diff the role's defaults/main.yml and tasks/validate_config.yml between versions, update the pin, update wiring/with/component/README references to the renamed variable, skip CHANGELOG.md because validate_config.yml already reports an actionable error, and run the playbook gates.",
+      "expectations": [
+        "Reads the current pin and resolves the target tag upstream before editing",
+        "Diffs defaults/main.yml and tasks/validate_config.yml between old and new tags to find variable drift",
+        "Verifies every variable set by wiring.yml, with/*.yml, and component.yml exists in the new role defaults and rewrites renamed references",
+        "Updates version in components/widget/requirements.yml",
+        "Skips CHANGELOG.md because validate_config.yml already fails with an actionable error",
+        "Runs bin/optimize.py --components-path=components --check, the four component hooks or just prek-run-on-all, and reports the component count unchanged",
+        "Does not push or tag unless asked"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Bump an image-building MASH role whose README says the publish workflow derives image tags from the Dockerfile ARGs.",
+      "expected_output": "Update the Dockerfile ARGs, defaults/main.yml container_image_tag, and README/docs version tables together, verify variable drift, run role lint and molecule when available plus playbook gates, and report unproven runtime.",
+      "expectations": [
+        "Updates Dockerfile ARGs and <svc>_container_image_tag in defaults/main.yml together",
+        "Updates README.md and docs/configuring-<svc>.md references to the image tag",
+        "Explains that the publish workflow derives image tags from the Dockerfile ARGs so a partial bump desynchronizes the role",
+        "Runs role lint and molecule test when available, plus the playbook check and hooks",
+        "Reports old and new versions, variable drift, gate results, and unproven runtime"
+      ]
+    }
+  ]
+}

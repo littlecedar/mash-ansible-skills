@@ -1,0 +1,33 @@
+{
+  "skill_name": "mash-add-component",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Wire the existing role github.com/example/ansible-role-mash-widget, pinned at v1.0.0-0, into a local mash-playbook checkout. It needs Postgres and Traefik.",
+      "expected_output": "A new components/widget/ closed set with component.yml, requirements.yml, wiring.yml, with/postgres.yml, with/traefik.yml, and README.md, regenerated docs/supported-services.md, no changelog entry, and evidence from bin/optimize.py --check, the four hooks, scratch generation, negative activation, and StrictUndefined rendering.",
+      "expectations": [
+        "Reads the role's defaults/main.yml and validate_config.yml before writing any wiring",
+        "Creates only the closed set: component.yml, requirements.yml, wiring.yml, with/postgres.yml, with/traefik.yml, README.md with SPDX headers",
+        "component.yml sets required description, docs {name, url, section}, activation_prefix: widget_, and a systemd_service_manager inject entry with groups, name, priority 2000, restart_necessary, and when",
+        "requirements.yml holds one role pin with src, version, name matching the directory and no SPDX header",
+        "wiring.yml uses _auto variables and never sets _custom, _additional_labels, or _additional_variables",
+        "README.md has Dependencies, Configuration, Usage, Troubleshooting, and Related services sections",
+        "Regenerates docs/supported-services.md via bin/optimize.py --update-supported-services=docs/supported-services.md or the hook rather than hand-editing",
+        "Runs bin/optimize.py --components-path=components --check and reports <n> components are valid; runs the four hooks or just prek-run-on-all",
+        "Proves generation in a scratch inventory (requirements.yml, setup.yml, group_vars wiring/with, provider injected.yml raw and filtered) and proves negative activation removes the component",
+        "Adds no CHANGELOG.md entry"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "A new MASH playbook component for a cache-backed service asks whether it needs a with/valkey.yml overlay and how to document a shared Valkey instance.",
+      "expected_output": "There is no with/valkey.yml or with/redis.yml overlay; Valkey and Redis are ordinary components, and the service README documents dedicated and shared instances using user-owned _custom variables while wiring never sets those _custom keys.",
+      "expectations": [
+        "States that no with/valkey.yml or with/redis.yml overlay exists",
+        "Documents dedicated and shared Valkey setups in the service README using <svc>_redis_hostname and user-owned _container_additional_networks_custom and _systemd_required_services_list_custom",
+        "Warns that wiring or with/*.yml must never set _custom, _additional_labels, or _additional_variables because check-components-user-variables rejects it",
+        "Notes the shared-network duplicate-connect caveat and that a shared Postgres still contributes its network"
+      ]
+    }
+  ]
+}

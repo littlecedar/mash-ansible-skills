@@ -17,7 +17,7 @@ concurrency:
 
 env:
   MASH_PLAYBOOK_REPOSITORY: mother-of-all-self-hosting/mash-playbook
-  # must equal SKILL.md metadata.sources
+  # must equal every skill's metadata.sources pin
   MASH_PLAYBOOK_REF: 260d4fe8a4ae58cefebec58948e5de55f3b420e4
 
 jobs:
@@ -70,13 +70,13 @@ jobs:
           set -euo pipefail
           v=$(python scripts/check-repo.py --print-version)
           test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $v"; exit 1; }
-      - name: Package skill directory as archive root
+      - name: Package six skills and LICENSE
         run: |
           set -euo pipefail
           mkdir -p dist/mash-ansible-skills
-          cp -r skills/mash-ansible-skills/. dist/mash-ansible-skills/
+          cp -r skills dist/mash-ansible-skills/skills
           cp LICENSE dist/mash-ansible-skills/
-          tar -czf dist/mash-ansible-skills.tar.gz -C dist mash-ansible-skills
+          tar --exclude=__pycache__ --exclude='*.pyc' -czf dist/mash-ansible-skills.tar.gz -C dist mash-ansible-skills
           (cd dist && sha256sum mash-ansible-skills.tar.gz > SHA256SUMS)
       - name: Publish
         env:

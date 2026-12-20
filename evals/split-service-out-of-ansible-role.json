@@ -1,0 +1,29 @@
+{
+  "skill_name": "split-service-out-of-ansible-role",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Extract the widget service out of ansible-role-mash-suite into its own ansible-role-mash-widget role and publish it before cutting the old role over.",
+      "expected_output": "Follow the A-B-C-D order: build and publish the new role with a green smoke test and Molecule before tagging v<ver>-0, confirm the GHCR package is public and anonymously pullable, cut the old role over using that tag in its Molecule requirements, then release the old role.",
+      "expectations": [
+        "Builds the new role before publish, publishes main and runs smoke plus Molecule before creating the release tag",
+        "Confirms the GHCR package is public and anonymously pullable before any consumer pins the tag",
+        "Cuts the old role over with its molecule requirements.yml installing the new role from the new tag, and delays pushing that cutover until the tag exists",
+        "Defines the cross-role contract table in both READMEs (identifier, container_network, token, fixed port) and derives the consumer's systemd required-services ordering from it",
+        "Verification ladder includes yamllint, ansible-lint, reuse, render probe with systemd-analyze verify, hand-run docker create probe, and molecule test on both roles",
+        "Documentation sweep updates the role's docs/configuring-widget.md, the playbook service page components/<name>/README.md, component.yml description/docs, requirements.yml pin, and regenerates docs/supported-services.md"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "After splitting widget out, the old role's molecule verify playbook fails with 'widget_identifier is undefined'. What is the cause and the fix?",
+      "expected_output": "Molecule's verify.playbook does not inherit the role's defaults; load defaults/main.yml through vars_files using MOLECULE_PROJECT_DIRECTORY rather than duplicating identifiers in the verify vars.",
+      "expectations": [
+        "States that verify.yml does not receive the role's defaults",
+        "Loads defaults/main.yml with vars_files and the MOLECULE_PROJECT_DIRECTORY lookup",
+        "Avoids duplicating identifier values in verify.yml",
+        "Mentions single-quoting YAML assertions containing ': ' so inner quotes use YAML '' escaping"
+      ]
+    }
+  ]
+}

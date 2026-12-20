@@ -1,0 +1,28 @@
+{
+  "skill_name": "audit-mash-ansible-role",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Audit github.com/example/ansible-role-mash-widget, pinned at v1.2.0-0. It wraps one Docker container in a systemd unit.",
+      "expected_output": "A read-only, severity-ranked report (P1/P2/P3) with exact file:line locations, mechanisms, impact, and concrete fixes; coordination-verified findings from the pinned image entrypoint and upstream MASH playbook components; a Verified non-issues section; and a statement that no files changed.",
+      "expectations": [
+        "Dispatches parallel read-only slices covering tasks, defaults/meta, templates, remaining units, docs/tooling, and security",
+        "Verifies findings against the pinned image entrypoint, upstream mash-playbook components/*/component.yml and bin/optimize.py, and mature sibling roles before publishing",
+        "Runs yamllint, ansible-lint, and reuse lint as syntax proof only, and avoids pre-commit run --all-files",
+        "Checks restart semantics (no start/restart in install.yml), uninstall stop/disable, exact boolean and env rendering, null validation, and oneshot service_facts behavior",
+        "Reports file:line, mechanism, impact, fix, and confidence for each finding, marks uncertain items, and does not edit role files"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The role pins an image whose app reads POSTGRESQL_DB_CREATE as the exact string \"true\". The role renders POSTGRESQL_DB_CREATE={{ widget_database_db_create }} and leaves the default empty. Is that a bug?",
+      "expected_output": "Yes when a YAML boolean renders as True: the app compares the exact string \"true\", so the role must render the literal lowercase string or leave the image default; the coordinator confirms the comparison from the pinned image entrypoint before reporting it.",
+      "expectations": [
+        "Flags the exact-string comparison risk and the difference between YAML true and the string \"true\"",
+        "Requires coordinator verification of the pinned image entrypoint's env parsing before publishing the finding",
+        "Recommends rendering the exact string the image compares and probing with both YAML booleans and string extra-vars",
+        "Mentions probing null validation where lookup('vars', name, default='') | string yields \"None\""
+      ]
+    }
+  ]
+}

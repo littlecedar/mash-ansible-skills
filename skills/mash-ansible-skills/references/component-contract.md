@@ -465,6 +465,23 @@ setup:
 hooks_enabled: false
 ```
 
+## Migrating a branch from the templates/ layout
+
+Branches written before the restructure commit `34a2ed53` "Move the playbook's wiring from templates/ to per-role components" carry edits to the old generated files under `templates/` (`setup.yml`, `requirements.yml`, `group_vars_mash_servers`). A plain rebase onto upstream `main` conflicts on every such commit because those files no longer exist.
+
+- The root `requirements.yml`, `setup.yml`, and `group_vars/mash_servers/` are outputs of `bin/optimize.py`. Drop old branch edits to them; role-list regeneration, service pruning, and role order moves become inventory choices or component priorities, not repo edits.
+- Extract old service blocks from `git show <tip>:templates/group_vars_mash_servers` by splitting `# role-specific:<name> … # /role-specific:<name>` blocks, and old service docs from `git show <tip>:docs/services/<x>.md`.
+- Split each block into component files: plain wiring goes to `wiring.yml`; `# role-specific:postgres` (or another component) becomes `with/<other>.yml`; plain Traefik labels stay in `wiring.yml` and `with/traefik.yml` keeps only the entrypoint and TLS resolver. A variable may live in exactly one file; other components' variables get `| default(false)`.
+- Verify every variable against the pinned role's `defaults/` and `vars/` from the exact tag the component pins. This is the highest-value step because dead wiring is silent: the role may create fewer systemd units than the old playbook injected (check `tasks/install.yml` destinations), may lack `<svc>_restart_necessary` (then use a literal in `component.yml`), may have renamed variables since a fork (rewrite wiring to the pinned role's names and drop what it cannot express), and may not define compression-middleware or optional variables (omit no-ops).
+- Retarget README links: `](services/foo.md)` becomes `](../foo/README.md)`; `](../../docs/x.md)` keeps the same depth. Add `description` (required) and `docs: {name, url, section}` in `component.yml`; the generated table row links to `../components/<name>/README.md`.
+- Regenerate `docs/supported-services.md` with `bin/optimize.py --update-supported-services=docs/supported-services.md` (or the `update-supported-services` hook); never hand-edit the generated tables.
+- Gates: `bin/optimize.py --components-path=components --check`, `bin/check-components-jinja.py components/<x>/*.yml components/<x>/with/*.yml`, `bin/check-components-user-variables.py components/<x>/wiring.yml`, and `tests/optimize/test_optimize.py` (needs PyYAML and `just` on `PATH`; use `uv run --no-project --with 'pyyaml==6.0.5' --with 'jinja2==3.1.6'` when no playbook venv exists). Prefer the playbook's `just prek-run-on-all` when available.
+- Prove generation with a scratch inventory: set `<component>_enabled: true`, `postgres_enabled: true`, and `mash_playbook_reverse_proxy_type: traefik`, run `bin/optimize.py` with `--inventory-path`, `--playbook-path`, and `--dst-*` paths under `/tmp`, and inspect `setup.yml`, each `with/*.yml` output, and the provider's `group_vars/mash_servers/<provider>/injected.yml`.
+- Work in a scratch worktree (`git worktree add /tmp/port-wt -b port/x main`) with a read-only reference worktree at `main`, leaving the main checkout on the old branch until the end. Fetch `origin <branch>` before landing because the live remote tip often carries commits the local branch lacks. Commit per component, tag a backup of the remote branch (`git tag backup/pre-components-<date> origin/<branch>`), push with `git push --force-with-lease origin <branch>` after fetching, then verify local equals origin and remove the worktrees.
+- No Ansible run happens in this check: role-level rendering stays unproven until `just run-tags install-<role>,start` runs on a disposable host. State that explicitly instead of claiming success.
+
+Wiring, overlays, and the service page follow the rest of this file; role-side work follows [role repo](role-repo.md), and wiring an existing role is the [mash-add-component](../../mash-add-component/SKILL.md) skill.
+
 ## Generated files
 
 | Path | Written by | State |

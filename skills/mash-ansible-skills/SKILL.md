@@ -5,8 +5,8 @@ license: AGPL-3.0-or-later
 compatibility: ansible-core 2.15.1+ (2.19+ recommended for lazy inject evaluation and strict boolean conditionals; 2.21+ requires pre-confirmed SSH host keys and ssh-agent); the playbook uses just, mise and prek (prek pinned in mise.toml); role repos vary (ansible-role-mash-nextcloud-talk-hpb, ansible-role-mash-nats and ansible-role-mash-zammad install a pre-push hook and have no justfile or mise.toml); Docker and systemd on target hosts.
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
-  sources: import/MASH.md, import/ansible-guidelines.md (provenance only; where it disagrees with this skill, this skill is correct), mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
-  version: "2.2.0"
+  sources: mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
+  version: "3.0.0"
   alignment_check: scripts/check-playbook-alignment.py
 ---
 
@@ -44,28 +44,17 @@ Iterate by symlinking the checkout into `roles/galaxy/<name>`, which the playboo
 
 ## Task workflows
 
-### Add a new service component
+Each workflow has its own skill; the contract and decision tables below stay authoritative.
 
-1. Read the role's `defaults/main.yml` first — never guess variable names, because unknown variables are silently ignored.
-2. Create `components/<role>/` with `component.yml` (`description`, `docs`, `activation_prefix`, `inject`), `requirements.yml` (exact single pin with `name: <role>`), `wiring.yml` (baseline block + Traefik/network/service `_auto` wiring), any needed `with/<other>.yml` overlays (`traefik.yml`, `postgres.yml`, `mariadb.yml`, `exim_relay.yml`, `hubsite.yml`), and `README.md`. There is no `with/valkey.yml` or `with/redis.yml` overlay: Valkey and Redis integration is documented in the service README with user-owned `_custom` variables ([component contract](references/component-contract.md)).
-3. Add an SPDX header to every new file except `requirements.yml` (exempted by `REUSE.toml`).
-4. Run `bin/optimize.py --components-path=components --check` and `just prek-run-on-all` (which also regenerates `docs/supported-services.md`). Do not add a `CHANGELOG.md` entry.
+- `/skill:mash-build-role-for <upstream-url> [role-name] [license]` — scaffold a new standalone `ansible-role-mash-<svc>` role with a mandatory Molecule scenario and acceptance gates, then offer playbook wiring ([mash-build-role-for](../mash-build-role-for/SKILL.md)).
+- `/skill:mash-bump-role <role-or-component> <target-tag>` — bump a pinned role or image-building role with a variable-drift check, gates, and migration notes ([mash-bump-role](../mash-bump-role/SKILL.md)).
+- `/skill:mash-add-component <role-repo-url-or-path> [component-name] [playbook-path]` — create the closed-set `components/<svc>/` directory, wire it, and verify validation, generation, activation, and Jinja safety without running Ansible ([mash-add-component](../mash-add-component/SKILL.md)).
+- `/skill:audit-mash-ansible-role <path-or-url>` — read-only severity-ranked audit of an `ansible-role-mash-<svc>` role ([audit-mash-ansible-role](../audit-mash-ansible-role/SKILL.md)).
+- `/skill:split-service-out-of-ansible-role <role> <service>` — extract one service out of a multi-service role into a standalone role with publish-before-cutover ordering ([split-service-out-of-ansible-role](../split-service-out-of-ansible-role/SKILL.md)).
 
-### Bump a role version
+A new service component starts with a role: `ansible-role-echoip` for single-unit, `ansible-role-miniflux` for Postgres-backed, and upstream multi-unit roles for several units ([role repo](references/role-repo.md)). The component itself is `components/<role>/` with `component.yml` (`description`, `docs`, `activation_prefix`, `inject`), `requirements.yml` (exact single pin with `name: <role>`), `wiring.yml`, any needed `with/<other>.yml` overlays (`traefik.yml`, `postgres.yml`, `mariadb.yml`, `exim_relay.yml`, `hubsite.yml`), and `README.md`. There is no `with/valkey.yml` or `with/redis.yml` overlay: Valkey and Redis integration is documented in the service README with user-owned `_custom` variables ([component contract](references/component-contract.md)). Every new file except `requirements.yml` carries an SPDX header; `bin/optimize.py --components-path=components --check` and `just prek-run-on-all` are the gates, and a routine addition needs no `CHANGELOG.md` entry.
 
-1. Diff the upstream role's `defaults/main.yml` and `tasks/validate_config.yml` between the old and new tags.
-2. Update `version:` in `components/<role>/requirements.yml`.
-3. Update `components/<role>/wiring.yml`, `with/*.yml`, and `component.yml` for any renamed, removed, or newly required role variables, and update `components/<role>/README.md` if configuration changed.
-4. Skip `CHANGELOG.md` when the role's `validate_config.yml` already fails with an actionable error; add a `CHANGELOG.md` entry only when an administrator must take manual action (data migration, backup, or an unhandled inventory change).
-5. Run `just prek-run-on-all`.
-
-### Write or update a MASH role
-
-1. Start from a recent upstream reference role (`ansible-role-echoip` for single-unit, `ansible-role-miniflux` for Postgres-backed, `ansible-role-zammad` for multi-unit) rather than inventing a layout from scratch ([role repo](references/role-repo.md)).
-2. Default new original role files to `AGPL-3.0-or-later` using REUSE/SPDX metadata; preserve existing licenses and third-party notices rather than relicensing them. Add the license text and `REUSE.toml` annotations required for a passing REUSE check.
-3. Implement `defaults/main.yml` (including `# Project source code URL: <actual upstream application source URL>`, image chain, `_default`+`_auto`+`_custom` lists, Traefik labels, cleanup command, `<svc>_restart_necessary: false`), tagged `tasks/main.yml`, `tasks/validate_config.yml`, `tasks/install.yml` (dual-method image pull & network creation, `tasks/util/determine_container_staleness.yml`, and full `<svc>_restart_necessary` fact), `tasks/uninstall.yml` (stops and disables the unit before removing it), and `templates/{env,labels,systemd/<svc>.service}.j2`.
-4. Upstream role convention is to pin `prek` in `mise.toml` and configure `.pre-commit-config.yaml` to install a `pre-commit` hook so formatting and lint checks block commits; observed local roles (`ansible-role-mash-nextcloud-talk-hpb`, `ansible-role-mash-nats`, `ansible-role-mash-zammad`) instead install `pre-push` and have no `justfile` or `mise.toml`, so match the target repository's existing tooling when editing one. For a new role, install the mise-backed hook, run `just prek-run-on-all`, fix failures, and submit only when the configured checks pass (`ansible-lint` uses the `production` profile).
-5. Symlink into a playbook checkout's `roles/galaxy/<role>` to test real installation against a disposable host.
+A role bump diffs the upstream role's `defaults/main.yml` and `tasks/validate_config.yml` between tags, updates `components/<role>/requirements.yml`, rewrites any `wiring.yml`, `with/*.yml`, `component.yml`, or `README.md` references a renamed or removed variable touches, and skips `CHANGELOG.md` when `validate_config.yml` already fails with an actionable error; an administrator action (data migration, backup, unhandled inventory change) still needs the entry. Symlink a role into a playbook checkout's `roles/galaxy/<role>` to test real installation against a disposable host.
 
 ### Extend a playbook locally without forking
 
@@ -91,7 +80,7 @@ Adding a service therefore means a component directory with a `README.md`, a `de
 - `requirements.yml` holds exactly one role named after the directory; its `version:` is the pin.
 - Generated outputs — `requirements.yml`, `setup.yml`, `group_vars/mash_servers/` at the playbook root — are written by `bin/optimize.py` before every run.
 
-Full detail, including every failure message: [component contract](references/component-contract.md).
+Full detail, including every failure message: [component contract](references/component-contract.md). Wiring an existing role end to end, with its acceptance checks: [mash-add-component](../mash-add-component/SKILL.md).
 
 ## Role contract
 
@@ -108,7 +97,7 @@ Setting anything else is a no-op that nothing reports.
 
 The unit a role renders is `<svc>_identifier.service`, which under the default prefix is `mash-<suffix>.service`. The suffix is the role's own default and can differ from the directory name: `backup_borg` → `mash-backup-borg`, `apisix` → `mash-apisix-gateway`.
 
-Full tree, variable families and unit template: [role repo](references/role-repo.md).
+Full tree, variable families and unit template: [role repo](references/role-repo.md). Scaffolding a role: [mash-build-role-for](../mash-build-role-for/SKILL.md); bumping a pin: [mash-bump-role](../mash-bump-role/SKILL.md); auditing a role: [audit-mash-ansible-role](../audit-mash-ansible-role/SKILL.md); extracting one service: [split-service-out-of-ansible-role](../split-service-out-of-ansible-role/SKILL.md).
 
 ## Base components
 
@@ -205,11 +194,13 @@ A role that installs several units (signaling plus Janus plus NATS, or an app pl
 
 Run `just prek-run-on-all` in the playbook. For a component-only change, `bin/optimize.py --components-path=components --check` must print `<n> components are valid`. Components are not ansible-linted (that hook covers `roles/mash/` only), so the four local component hooks — `check-components`, `update-supported-services` (regenerates the supported-services tables), `check-components-jinja`, `check-components-user-variables` — are the whole shape gate for `components/`.
 
-In a role repo, a green Molecule run says nothing about whether the playbook can install the service. Run install or setup tags only against a host the operator has named as disposable, and run `setup-all` only on explicit instruction — it also removes services. The development loop and restart semantics live in [playbook operations](references/playbook-operations.md).
+In a role repo, a green Molecule run says nothing about whether the playbook can install the service. Run install or setup tags only against a host the operator has named as disposable, and run `setup-all` only on explicit instruction — it also removes services. The development loop and restart semantics live in [playbook operations](references/playbook-operations.md). The full gates for building a role, bumping a pin, adding a component, auditing a role, and splitting a service live in the workflow skills linked under Task workflows; [playbook operations](references/playbook-operations.md) covers verifying a component without running Ansible.
 
 ## Reference files
 
-- [component contract](references/component-contract.md) — every allowed file and `component.yml` key, the wiring bus, the service page, the validator's messages. Read before touching `components/`.
+- [component contract](references/component-contract.md) — every allowed file and `component.yml` key, the wiring bus, the service page, the validator's messages, and migrating a branch from the old layout. Read before touching `components/`.
 - [role repo](references/role-repo.md) — repository tree, task decomposition and tagged blocks, variable families, systemd unit, validation, tooling. Read before writing or reviewing a role.
-- [playbook operations](references/playbook-operations.md) — tags, `just` recipes, conditional restart, optimization, the role development loop. Read before running anything.
+- [playbook operations](references/playbook-operations.md) — tags, `just` recipes, conditional restart, optimization, the role development loop, verifying a component without running Ansible. Read before running anything.
 - [Ansible conventions](references/ansible-conventions.md) — YAML, Jinja2, naming, idempotency, docs style, lint gates as they actually exist. Read when writing task or template code.
+
+Companion skills: [mash-build-role-for](../mash-build-role-for/SKILL.md), [mash-bump-role](../mash-bump-role/SKILL.md), [mash-add-component](../mash-add-component/SKILL.md), [audit-mash-ansible-role](../audit-mash-ansible-role/SKILL.md), [split-service-out-of-ansible-role](../split-service-out-of-ansible-role/SKILL.md).
