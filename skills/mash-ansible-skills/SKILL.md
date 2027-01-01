@@ -6,7 +6,7 @@ compatibility: ansible-core 2.15.1+ (2.19+ recommended for lazy inject evaluatio
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
   sources: mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4 (service docs live in components/; docs/developer-documentation.md is the component and role contract in prose), ansible-role-echoip, ansible-role-miniflux
-  version: "3.0.1"
+  version: "3.0.2"
   alignment_check: scripts/check-playbook-alignment.py
 ---
 

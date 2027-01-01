@@ -7,9 +7,10 @@ Eight checks, all local (no network):
      `name` matching its directory, and an existing `alignment_check` when one
      is declared.
   2. `.omp-plugin/marketplace.json` parses; one plugin `mash-ansible-skills` at
-     `./`; `.plugin/plugin.json` and `.codex-plugin/plugin.json` parse and
-     name the same plugin; catalog, plugin-entry, plugin manifests and every
-     SKILL.md carry the same version; names obey the marketplace naming rules.
+     `./`; `.plugin/plugin.json`, `.codex-plugin/plugin.json` and
+     `.claude-plugin/plugin.json` parse and name the same plugin; catalog,
+     plugin-entry, plugin manifests and every SKILL.md carry the same version;
+     names obey the marketplace naming rules.
   3. Every `references/*.md` is linked from its SKILL.md; every relative link
      inside a skill directory resolves; `..` links pointing under `skills/`
      resolve to an existing sibling skill file, while other `..` links point at
@@ -46,6 +47,7 @@ CATALOG = ROOT / ".omp-plugin" / "marketplace.json"
 MANIFESTS = (
     ROOT / ".plugin" / "plugin.json",
     ROOT / ".codex-plugin" / "plugin.json",
+    ROOT / ".claude-plugin" / "plugin.json",
 )
 EVALS_DIR = ROOT / "evals"
 PLUGIN_NAME = "mash-ansible-skills"

@@ -6,7 +6,7 @@ compatibility: ansible-core 2.15.1+; Python with PyYAML and jinja2 (uv run --no-
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
   sources: mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4 (bin/optimize.py, components/, docs/developer-documentation.md), ansible-role-echoip, ansible-role-miniflux
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 
 # Add a MASH playbook component

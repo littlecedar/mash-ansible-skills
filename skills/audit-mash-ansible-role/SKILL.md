@@ -6,7 +6,7 @@ compatibility: ansible-core 2.15.1+; yamllint, ansible-lint and reuse-tool avail
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
   sources: mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4, ansible-role-echoip, ansible-role-readeck, ansible-role-nextcloud
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 
 # Audit a MASH/Devture Ansible role

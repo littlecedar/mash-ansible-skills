@@ -33,7 +33,7 @@ rm -rf "$tmp"
 omp skill list | grep -E '^(mash-ansible-skills|mash-build-role-for|mash-bump-role|mash-add-component|audit-mash-ansible-role|split-service-out-of-ansible-role)\b'
 ```
 
-The tarball holds `mash-ansible-skills/skills/<name>/` for all six skills plus `LICENSE`. Pinned: swap `latest/download` for `download/v3.0.1`. Update: re-run with a newer tag. Remove: delete the six skill directories under `~/.omp/agent/skills/`.
+The tarball holds `mash-ansible-skills/skills/<name>/` for all six skills plus `LICENSE`. Pinned: swap `latest/download` for `download/v3.0.2`. Update: re-run with a newer tag. Remove: delete the six skill directories under `~/.omp/agent/skills/`.
 
 ### B. Clone and symlink
 
@@ -55,11 +55,11 @@ omp plugin install mash-ansible-skills@littlecedar-skills
 omp skill list
 ```
 
-Installed copy: `~/.omp/plugins/cache/plugins/littlecedar-skills___mash-ansible-skills___3.0.1/skills/<name>/SKILL.md` for all six skills. Update: `omp plugin upgrade mash-ansible-skills@littlecedar-skills`. Remove: `omp plugin uninstall mash-ansible-skills@littlecedar-skills` and `omp plugin marketplace remove littlecedar-skills`.
+Installed copy: `~/.omp/plugins/cache/plugins/littlecedar-skills___mash-ansible-skills___3.0.2/skills/<name>/SKILL.md` for all six skills. Update: `omp plugin upgrade mash-ansible-skills@littlecedar-skills`. Remove: `omp plugin uninstall mash-ansible-skills@littlecedar-skills` and `omp plugin marketplace remove littlecedar-skills`.
 
 ## Version and tags
 
-`metadata.version` in all six `skills/*/SKILL.md` files, the `version` in `.plugin/plugin.json` and `.codex-plugin/plugin.json`, the catalog `metadata.version` and the plugin entry's `version` in `.omp-plugin/marketplace.json` must be the same `MAJOR.MINOR.PATCH`. A release is the tag `v<that version>`; CI refuses a tag that disagrees with the files and publishes `mash-ansible-skills.tar.gz` plus `SHA256SUMS` for it. Bump all ten sites, commit, then tag.
+`metadata.version` in all six `skills/*/SKILL.md` files, the `version` in `.plugin/plugin.json`, `.codex-plugin/plugin.json` and `.claude-plugin/plugin.json`, the catalog `metadata.version` and the plugin entry's `version` in `.omp-plugin/marketplace.json` must be the same `MAJOR.MINOR.PATCH`. A release is the tag `v<that version>`; CI refuses a tag that disagrees with the files and publishes `mash-ansible-skills.tar.gz` plus `SHA256SUMS` for it. Bump all eleven sites, commit, then tag.
 
 Every skill ships against one upstream commit, named in `metadata.sources` as `mash-playbook@<sha>`. CI checks out that commit through `MASH_PLAYBOOK_REF` in `.github/workflows/ci.yml` and runs the alignment check, so a pin move updates all six `SKILL.md` files and `ci.yml` together.
 
@@ -88,6 +88,7 @@ python scripts/check-repo.py --print-version
 ```
 .github/workflows/ci.yml          gate, daily drift, tag release
 .omp-plugin/marketplace.json      catalog: one plugin at ./
+.claude-plugin/plugin.json        legacy Claude Code and Qwen Code manifest
 .plugin/plugin.json               legacy Copilot manifest
 .codex-plugin/plugin.json         legacy Codex manifest
 scripts/check-repo.py             repo checks (install routes ignore it)
