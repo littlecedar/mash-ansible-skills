@@ -2,12 +2,12 @@
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "littlecedar-skills",
   "owner": { "name": "littlecedar" },
-  "metadata": { "description": "littlecedar agent skills", "version": "3.0.0" },
+  "metadata": { "description": "littlecedar agent skills", "version": "3.0.1" },
   "plugins": [
     {
       "name": "mash-ansible-skills",
       "source": "./",
-      "version": "3.0.0",
+      "version": "3.0.1",
       "description": "MASH playbook toolkit: component and role contract plus role scaffolding, pin bumps, component wiring, audits and service splits.",
       "category": "development",
       "homepage": "https://github.com/littlecedar/mash-ansible-skills",

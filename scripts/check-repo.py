@@ -7,8 +7,9 @@ Eight checks, all local (no network):
      `name` matching its directory, and an existing `alignment_check` when one
      is declared.
   2. `.omp-plugin/marketplace.json` parses; one plugin `mash-ansible-skills` at
-     `./`; catalog, plugin-entry and every SKILL.md carry the same version;
-     names obey the marketplace naming rules.
+     `./`; `.plugin/plugin.json` and `.codex-plugin/plugin.json` parse and
+     name the same plugin; catalog, plugin-entry, plugin manifests and every
+     SKILL.md carry the same version; names obey the marketplace naming rules.
   3. Every `references/*.md` is linked from its SKILL.md; every relative link
      inside a skill directory resolves; `..` links pointing under `skills/`
      resolve to an existing sibling skill file, while other `..` links point at
@@ -42,6 +43,10 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = ROOT / "skills"
 CATALOG = ROOT / ".omp-plugin" / "marketplace.json"
+MANIFESTS = (
+    ROOT / ".plugin" / "plugin.json",
+    ROOT / ".codex-plugin" / "plugin.json",
+)
 EVALS_DIR = ROOT / "evals"
 PLUGIN_NAME = "mash-ansible-skills"
 
@@ -197,10 +202,32 @@ def load_catalog():
         return None
 
 
+def load_manifest(path):
+    relative = path.relative_to(ROOT).as_posix()
+    if not path.is_file():
+        miss(relative + ": missing")
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        miss("{0} does not parse: {1}".format(relative, error))
+        return None
+
+
 def check_catalog(skills, versions):
     catalog = load_catalog()
     if catalog is None:
         return
+    manifest_versions = {}
+    for path in MANIFESTS:
+        manifest = load_manifest(path)
+        if manifest is None:
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        if manifest.get("name") != PLUGIN_NAME:
+            miss("{0}: name {1!r} is not {2!r}".format(
+                relative, manifest.get("name"), PLUGIN_NAME))
+        manifest_versions[relative + " version"] = manifest.get("version")
     name = catalog.get("name")
     if not isinstance(name, str) or not name:
         miss("marketplace.json: name is missing")
@@ -236,6 +263,7 @@ def check_catalog(skills, versions):
         if isinstance(catalog_metadata, dict) else None,
         "plugin entry version": entry.get("version"),
     }
+    all_versions.update(manifest_versions)
     for relative, version in sorted(versions.items()):
         all_versions[relative + " metadata.version"] = version
     for directory_name, skill in sorted(skills.items()):

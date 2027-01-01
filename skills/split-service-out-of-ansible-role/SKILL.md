@@ -6,7 +6,7 @@ compatibility: ansible-core 2.15.1+; yamllint, ansible-lint, reuse-tool, shellch
 metadata:
   repository: https://github.com/mother-of-all-self-hosting/mash-playbook
   sources: mash-playbook@260d4fe8a4ae58cefebec58948e5de55f3b420e4, ansible-role-echoip, ansible-role-readeck
-  version: "3.0.0"
+  version: "3.0.1"
 ---
 
 # Split a service out of an Ansible role into a standalone role

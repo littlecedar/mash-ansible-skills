@@ -1,0 +1,6 @@
+{
+  "name": "mash-ansible-skills",
+  "version": "3.0.1",
+  "description": "MASH playbook toolkit: component and role contract plus role scaffolding, pin bumps, component wiring, audits and service splits.",
+  "skills": "./skills/"
+}
